@@ -88,6 +88,12 @@ function getOrCreateSheet(name, headers) {
 }
 
 function saveProgress(request) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    return jsonResponse({
+      success: false,
+      error: 'Progress data is missing. This action is called by the website; do not run saveProgress directly.'
+    });
+  }
   const recordId = String(request.recordId || '');
   const days = request.days;
   if (!/^[a-f0-9]{64}$/.test(recordId) || !Array.isArray(days) || days.length < 1 || days.length > 40) {
