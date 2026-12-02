@@ -37,6 +37,18 @@ test("catalog endpoint returns current products and prices", async () => {
   });
 });
 
+test("homepage includes accessible student review dialog", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(baseUrl);
+    assert.equal(response.status, 200);
+    const page = await response.text();
+    assert.match(page, /Отзывы учеников/);
+    assert.match(page, /aria-modal="true"/);
+    assert.match(page, /Пройти тест в Telegram/);
+    assert.match(page, /Огромная благодарность за Ваш курс/);
+  });
+});
+
 test("thermometer test is available as a separate page", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/test/vklyuchenie`);

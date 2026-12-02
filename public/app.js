@@ -12,6 +12,9 @@ const cartCount = document.getElementById('cart-count');
 const checkoutForm = document.getElementById('checkout-form');
 const checkoutMessage = document.getElementById('checkout-message');
 const submitButton = checkoutForm.querySelector('[type="submit"]');
+const waOverlay = document.getElementById('waOverlay');
+const waModal = waOverlay.querySelector('[role="dialog"]');
+const waCloseButton = document.getElementById('waClose');
 const priceFormatter = new Intl.NumberFormat('ru-KZ', {
   style: 'currency',
   currency: 'KZT',
@@ -242,6 +245,52 @@ productList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action="add"]');
   if (button) {
     changeQuantity(button.dataset.id, 1);
+  }
+});
+
+function closeReviews() {
+  if (waOverlay.hidden) return;
+  waOverlay.hidden = true;
+  document.body.classList.remove('wa-open');
+  document.querySelectorAll('.js-wa-open').forEach((button) => {
+    if (button.dataset.wasFocused === 'true') {
+      button.focus();
+      delete button.dataset.wasFocused;
+    }
+  });
+}
+
+document.querySelectorAll('.js-wa-open').forEach((button) => {
+  button.addEventListener('click', () => {
+    waOverlay.hidden = false;
+    document.body.classList.add('wa-open');
+    button.dataset.wasFocused = 'true';
+    waCloseButton.focus();
+  });
+});
+
+waCloseButton.addEventListener('click', closeReviews);
+waOverlay.addEventListener('click', (event) => {
+  if (event.target === waOverlay) closeReviews();
+});
+
+waModal.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeReviews();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+
+  const focusable = [...waModal.querySelectorAll('a[href], button:not([disabled]), [tabindex="0"]')];
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
   }
 });
 
