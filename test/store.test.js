@@ -575,6 +575,38 @@ test("traffic CRM requires the configured password", async () => {
   }
 });
 
+test("traffic CRM explains Apps Script analytics configuration errors", async () => {
+  const envKeys = ["CRM_ADMIN_PASSWORD", "GOOGLE_MAILER_URL", "GOOGLE_MAILER_SECRET"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  Object.assign(process.env, {
+    CRM_ADMIN_PASSWORD: "crm-test-password",
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    return Response.json({ success: false, error: "Spreadsheet ID is not configured." });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const authorization = `Basic ${Buffer.from("admin:crm-test-password").toString("base64")}`;
+      const response = await fetch(`${baseUrl}/api/admin/analytics`, {
+        headers: { Authorization: authorization }
+      });
+      assert.equal(response.status, 502);
+      assert.match((await response.json()).error, /SPREADSHEET_ID/);
+    });
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("confirmed Halyk payments are recorded once as paid buyers", async () => {
   const envKeys = [
     "HALYK_EPAY_CLIENT_ID",

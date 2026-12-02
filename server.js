@@ -136,7 +136,22 @@ app.get('/api/admin/analytics', requireCrmAuth, async (req, res) => {
     return res.json({ analytics: result.analytics });
   } catch (error) {
     console.error('CRM analytics request failed:', error);
-    return res.status(502).json({ error: 'Не удалось загрузить статистику. Проверьте настройки Google Sheets.' });
+    const message = error.message || '';
+    if (message.includes('Mailer secret is not configured.')) {
+      return res.status(502).json({ error: 'В Apps Script не задано свойство MAILER_SECRET.' });
+    }
+    if (message.includes('Unauthorized.')) {
+      return res.status(502).json({ error: 'Секреты не совпадают: GOOGLE_MAILER_SECRET в Render должен совпадать с MAILER_SECRET в Apps Script.' });
+    }
+    if (message.includes('Spreadsheet ID is not configured.')) {
+      return res.status(502).json({ error: 'В Apps Script не задано свойство SPREADSHEET_ID с ID Google Таблицы.' });
+    }
+    if (message.includes('Unsupported action.')) {
+      return res.status(502).json({ error: 'Опубликованная версия Apps Script устарела. Обновите код и разверните новую версию веб-приложения.' });
+    }
+    return res.status(502).json({
+      error: `Не удалось загрузить статистику из Apps Script: ${message || 'неизвестная ошибка'}. Проверьте Script Properties и опубликованную версию веб-приложения.`
+    });
   }
 });
 
