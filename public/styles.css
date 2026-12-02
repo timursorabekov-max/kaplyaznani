@@ -509,6 +509,19 @@ p {
   margin-bottom: 10px;
 }
 
+.inclusion-test-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(169, 95, 72, 0.45);
+  text-underline-offset: 4px;
+}
+
+.inclusion-test-link:hover,
+.inclusion-test-link:focus-visible {
+  color: var(--primary-strong);
+  text-decoration-color: currentColor;
+}
+
 .product-description {
   color: var(--muted);
   font-size: 0.9rem;

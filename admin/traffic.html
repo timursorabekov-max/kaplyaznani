@@ -9,7 +9,7 @@
       :root { color-scheme: light; font: 15px/1.5 Arial, sans-serif; color: #302a28; background: #f8f4ef; }
       * { box-sizing: border-box; }
       body { margin: 0; }
-      main { width: min(1040px, calc(100% - 32px)); margin: 40px auto; }
+      main { width: min(1200px, calc(100% - 32px)); margin: 40px auto; }
       header, section { padding: 22px; margin-bottom: 18px; border: 1px solid #e9dcd2; border-radius: 18px; background: #fffaf6; box-shadow: 0 12px 32px #5e4c4510; }
       header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
       h1, h2 { margin: 0; }
@@ -17,10 +17,11 @@
       h2 { margin-bottom: 16px; font-size: 1.15rem; }
       p { color: #675d58; }
       button { padding: 10px 16px; border: 0; border-radius: 10px; background: #a95f48; color: white; font-weight: 700; cursor: pointer; }
-      .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+      .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
       .metric { padding: 18px; border-radius: 14px; background: #f5ece5; }
       .metric strong { display: block; color: #a95f48; font-size: 2rem; }
       .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+      .metric-note { display: block; margin-top: 5px; color: #675d58; font-size: .82rem; }
       table { width: 100%; border-collapse: collapse; }
       th, td { padding: 9px 8px; border-bottom: 1px solid #eadfd7; text-align: left; overflow-wrap: anywhere; }
       th { color: #587a72; font-size: .82rem; }
@@ -36,8 +37,8 @@
     <main>
       <header>
         <div>
-          <h1>Посещаемость сайта</h1>
-          <p>Анонимная статистика за последние 30 дней. IP-адреса не сохраняются.</p>
+          <h1>Статистика сайта</h1>
+          <p>Посещения, покупки и прохождения теста за последние 30 дней.</p>
         </div>
         <button id="refresh" type="button">Обновить</button>
       </header>
@@ -46,8 +47,12 @@
         <div class="metric"><span>Просмотры за 30 дней</span><strong id="total">—</strong></div>
         <div class="metric"><span>Дней со статистикой</span><strong id="active-days">—</strong></div>
         <div class="metric"><span>Источников переходов</span><strong id="source-count">—</strong></div>
+        <div class="metric"><span>Оплаченные заказы</span><strong id="paid-orders">—</strong><small class="metric-note">Только подтверждённые оплаты</small></div>
+        <div class="metric"><span>Покупатели</span><strong id="buyers">—</strong><small class="metric-note">Уникальные браузеры за период</small></div>
+        <div class="metric"><span>Пройдено тестов</span><strong id="test-completions">—</strong></div>
       </section>
       <div class="grid">
+        <section><h2>Этажи по результатам теста</h2><div id="test-floors"></div></section>
         <section><h2>По дням</h2><div id="days"></div></section>
         <section><h2>Страницы</h2><div id="pages"></div></section>
         <section><h2>Источники</h2><div id="sources"></div></section>
@@ -92,6 +97,10 @@
           document.getElementById('total').textContent = analytics.total;
           document.getElementById('active-days').textContent = Object.keys(analytics.days || {}).length;
           document.getElementById('source-count').textContent = Object.keys(analytics.sources || {}).length;
+          document.getElementById('paid-orders').textContent = analytics.paidOrders ?? 0;
+          document.getElementById('buyers').textContent = analytics.buyers ?? 0;
+          document.getElementById('test-completions').textContent = analytics.testCompletions ?? 0;
+          renderTable('test-floors', analytics.testFloors, 'Этаж');
           renderTable('days', analytics.days, 'Дата');
           renderTable('pages', analytics.pages, 'Страница');
           renderTable('sources', analytics.sources, 'Источник');

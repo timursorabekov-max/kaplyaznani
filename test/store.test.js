@@ -457,7 +457,10 @@ test("traffic CRM requires the configured password", async () => {
         headers: { Authorization: authorization }
       });
       assert.equal(authorized.status, 200);
-      assert.match(await authorized.text(), /Посещаемость сайта/);
+      const trafficPage = await authorized.text();
+      assert.match(trafficPage, /Статистика сайта/);
+      assert.match(trafficPage, /Оплаченные заказы/);
+      assert.match(trafficPage, /Уникальные браузеры/);
       const analytics = await fetch(`${baseUrl}/api/admin/analytics`, {
         headers: { Authorization: authorization }
       });

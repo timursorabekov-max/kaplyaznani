@@ -105,7 +105,9 @@ function renderProducts() {
           </div>
           <div class="product-content">
             <span class="badge">${categoryLabel}</span>
-            <h3>${product.title}</h3>
+            <h3>${product.id === 'book-inclusion'
+              ? `<a class="inclusion-test-link" href="/test/vklyuchenie" aria-label="Пройти тест «Где твой Термометр?» по книге Включение">${product.title}</a>`
+              : product.title}</h3>
             <details class="product-description">
               <summary>О материале</summary>
               <p>${product.description.replace(/\n/g, '<br>')}</p>
