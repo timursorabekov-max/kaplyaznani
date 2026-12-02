@@ -221,6 +221,11 @@ app.post('/api/analytics/test-result', async (req, res) => {
         error: 'Apps Script не настроен: добавьте Script Property SPREADSHEET_ID с ID вашей Google Таблицы.'
       });
     }
+    if (errorMessage.includes('Unauthorized.')) {
+      return res.status(502).json({
+        error: 'Apps Script отклонил запрос: MAILER_SECRET в Render (GOOGLE_MAILER_SECRET) не совпадает со Script Property MAILER_SECRET. Скопируйте значение заново в оба места и перезапустите сервис Render.'
+      });
+    }
     return res.status(502).json({ error: 'Не удалось сохранить результат в статистику. Проверьте настройки Google Apps Script и попробуйте ещё раз.' });
   }
 });
