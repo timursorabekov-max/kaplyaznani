@@ -28,13 +28,82 @@ test("catalog endpoint returns current products and prices", async () => {
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.products.length, 8);
-    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 10000);
+    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 12000);
     assert.equal(data.products.find((product) => product.id === "consultation").price, 100000);
     assert.equal(data.products.find((product) => product.id === "consultation").category, "service");
     assert.equal(data.products.find((product) => product.id === "book-happy-woman").price, 4700);
     assert.equal(data.products.find((product) => product.id === "life-state-thermometer").price, 0);
     assert.equal(data.products.every((product) => !product.accessUrl), true);
   });
+});
+
+test("thermometer test is available as a separate page", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/test/vklyuchenie`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.match(await response.text(), /Укажите ФИО/);
+  });
+});
+
+test("thermometer result requires consent and stores only the scored summary", async () => {
+  const envKeys = ["GOOGLE_MAILER_URL", "GOOGLE_MAILER_SECRET"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  const testId = "94c85de0-73ce-4a2d-b3c5-b3565d30f9e3";
+  const visitorId = "34c85de0-73ce-4a2d-b3c5-b3565d30f9e3";
+  const sentRequests = [];
+  Object.assign(process.env, {
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    const message = JSON.parse(options.body);
+    sentRequests.push(message);
+    return Response.json({ success: true });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const request = {
+        name: "Покупатель Тестовый",
+        gender: "women",
+        answers: Array(34).fill(8),
+        testId,
+        visitorId,
+        consent: true
+      };
+      const denied = await fetch(`${baseUrl}/api/analytics/test-result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...request, consent: false })
+      });
+      assert.equal(denied.status, 400);
+      assert.equal(sentRequests.length, 0);
+
+      const response = await fetch(`${baseUrl}/api/analytics/test-result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request)
+      });
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.result.floor, "+3");
+      assert.equal(data.result.zone, "Зелёная зона");
+      assert.equal(data.result.average, 8);
+      assert.equal(sentRequests[0].action, "recordTestResult");
+      assert.deepEqual(sentRequests[0].testResult.ranges, { low: 0, mid: 0, high: 34, top: 0 });
+      assert.equal("answers" in sentRequests[0].testResult, false);
+      assert.equal(sentRequests[0].testResult.name, request.name);
+    });
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("checkout requires phone and calculates cart quantities from catalog prices", async () => {
@@ -83,6 +152,26 @@ test("consultation order uses the listed price and has no PDF delivery link", as
     const data = await response.json();
     assert.equal(data.order.total, 100000);
     assert.equal("accessLinks" in data.order, false);
+  });
+});
+
+test("Inclusion checkout amount matches the new catalog price", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/create-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Test Buyer",
+        email: "buyer@example.com",
+        phone: "+77000000000",
+        items: [{ id: "book-inclusion", quantity: 1 }]
+      })
+    });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.order.items[0].price, 12000);
+    assert.equal(data.order.total, 12000);
+    assert.equal(data.payment.amount, 12000);
   });
 });
 
@@ -148,7 +237,7 @@ test("Inclusion order email contains a signed link to the private 40-day program
     const emailText = appModule.buildDeliveryText({
       id: orderId,
       items: [inclusion],
-      total: 10000,
+      total: 12000,
       accessLinks: [accessLink]
     });
     assert.ok(emailText.includes(accessLink));
@@ -344,7 +433,17 @@ test("traffic CRM requires the configured password", async () => {
     assert.equal(message.action, "getAnalytics");
     return Response.json({
       success: true,
-      analytics: { total: 7, days: { "2026-10-24": 7 }, pages: { "/": 7 }, sources: { direct: 7 }, devices: { mobile: 7 } }
+      analytics: {
+        total: 7,
+        days: { "2026-10-24": 7 },
+        pages: { "/": 7 },
+        sources: { direct: 7 },
+        devices: { mobile: 7 },
+        buyers: 2,
+        paidOrders: 3,
+        testCompletions: 4,
+        testFloors: { "+2": 2, "-1": 2 }
+      }
     });
   };
   try {
@@ -363,10 +462,112 @@ test("traffic CRM requires the configured password", async () => {
         headers: { Authorization: authorization }
       });
       assert.equal(analytics.status, 200);
-      assert.equal((await analytics.json()).analytics.total, 7);
+      const analyticsData = (await analytics.json()).analytics;
+      assert.equal(analyticsData.total, 7);
+      assert.equal(analyticsData.buyers, 2);
+      assert.equal(analyticsData.paidOrders, 3);
+      assert.equal(analyticsData.testCompletions, 4);
+      assert.deepEqual(analyticsData.testFloors, { "+2": 2, "-1": 2 });
     });
   } finally {
     global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("confirmed Halyk payments are recorded once as paid buyers", async () => {
+  const envKeys = [
+    "HALYK_EPAY_CLIENT_ID",
+    "HALYK_EPAY_CLIENT_SECRET",
+    "HALYK_EPAY_TERMINAL_ID",
+    "GOOGLE_MAILER_URL",
+    "GOOGLE_MAILER_SECRET"
+  ];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  const originalConsoleError = console.error;
+  const visitorId = "34c85de0-73ce-4a2d-b3c5-b3565d30f9e3";
+  const mailerRequests = [];
+  let paymentTokenRequest;
+  Object.assign(process.env, {
+    HALYK_EPAY_CLIENT_ID: "test-client",
+    HALYK_EPAY_CLIENT_SECRET: "test-client-secret",
+    HALYK_EPAY_TERMINAL_ID: "test-terminal",
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  console.error = () => {};
+  global.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    if (url.endsWith("/oauth2/token")) {
+      const params = new URLSearchParams(options.body);
+      if (params.get("scope") === "payment") paymentTokenRequest = params;
+      return Response.json({ access_token: "test-access-token" });
+    }
+    if (url.includes("/check-status/payment/transaction/")) {
+      return Response.json({
+        resultCode: "100",
+        transaction: {
+          invoiceID: decodeURIComponent(url.split("/").pop()),
+          amount: 9900,
+          currency: "KZT",
+          terminalID: "test-terminal",
+          statusName: "CHARGE"
+        }
+      });
+    }
+    const message = JSON.parse(options.body);
+    mailerRequests.push(message);
+    return Response.json({ success: true });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const createResponse = await fetch(`${baseUrl}/api/create-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Test Buyer",
+          email: "buyer@example.com",
+          phone: "+77000000000",
+          visitorId,
+          items: [{ id: "book-simpler-life" }]
+        })
+      });
+      const { order } = await createResponse.json();
+      const paymentResponse = await fetch(`${baseUrl}/api/payment/halyk-epay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id })
+      });
+      assert.equal(paymentResponse.status, 200);
+      const payment = await paymentResponse.json();
+
+      const callback = () => fetch(`${baseUrl}/api/payment/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId: payment.paymentObject.invoiceId,
+          secret_hash: paymentTokenRequest.get("secret_hash")
+        })
+      });
+      assert.equal((await callback()).status, 200);
+      assert.equal((await callback()).status, 200);
+
+      const recordedPurchases = mailerRequests.filter((message) => message.action === "recordPurchase");
+      assert.equal(recordedPurchases.length, 1);
+      assert.equal(recordedPurchases[0].purchase.orderId, order.id);
+      assert.equal(recordedPurchases[0].purchase.visitorId, visitorId);
+      assert.equal(recordedPurchases[0].purchase.total, 9900);
+      assert.equal(appModule.orders.get(order.id).status, "paid");
+    });
+  } finally {
+    global.fetch = originalFetch;
+    console.error = originalConsoleError;
     for (const [key, value] of Object.entries(originalEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -412,7 +613,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
           resultCode: "100",
           transaction: {
             invoiceID: decodeURIComponent(url.split("/").pop()),
-            amount: 9900,
+            amount: 12000,
             currency: "KZT",
             terminalID: "test-terminal",
             statusName: "CHARGE"
@@ -430,7 +631,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
           name: "Test Buyer",
           email: "buyer@example.com",
           phone: "+77000000000",
-          items: [{ id: "book-simpler-life" }]
+          items: [{ id: "book-inclusion" }]
         })
       });
       const { order } = await createResponse.json();
@@ -442,7 +643,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(response.status, 200);
       const data = await response.json();
       assert.match(data.scriptUrl, /\/payform\/payment-api\.js$/);
-      assert.equal(data.paymentObject.amount, 9900);
+      assert.equal(data.paymentObject.amount, 12000);
       assert.equal(data.paymentObject.currency, "KZT");
       assert.equal(data.paymentObject.terminal, "test-terminal");
       assert.equal(data.paymentObject.auth.access_token, "short-lived-test-token");
@@ -452,7 +653,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(JSON.stringify(data).includes("test-client-secret"), false);
       assert.equal(paymentTokenRequest.get("client_id"), "test-client");
       assert.equal(paymentTokenRequest.get("client_secret"), "test-client-secret");
-      assert.equal(paymentTokenRequest.get("amount"), "9900");
+      assert.equal(paymentTokenRequest.get("amount"), "12000");
       assert.ok(paymentTokenRequest.get("secret_hash"));
 
       const invalidCallback = await fetch(`${baseUrl}/api/payment/callback`, {

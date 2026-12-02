@@ -4,6 +4,9 @@ const state = {
 };
 
 const productList = document.getElementById('product-list');
+const productSearch = document.getElementById('product-search');
+const catalogResults = document.getElementById('catalog-results');
+const filterButtons = document.querySelectorAll('.filter-button');
 const selectedSummary = document.getElementById('selected-summary');
 const cartCount = document.getElementById('cart-count');
 const checkoutForm = document.getElementById('checkout-form');
@@ -15,6 +18,23 @@ const priceFormatter = new Intl.NumberFormat('ru-KZ', {
   maximumFractionDigits: 0
 });
 let halykScriptPromise;
+let activeFilter = 'all';
+let searchQuery = '';
+
+function getVisitorId() {
+  const key = 'kaplya-visitor-id';
+  try {
+    let visitorId = localStorage.getItem(key);
+    if (!visitorId) {
+      visitorId = crypto.randomUUID();
+      localStorage.setItem(key, visitorId);
+    }
+    return visitorId;
+  } catch (error) {
+    console.error('Не удалось сохранить идентификатор посетителя:', error);
+    return crypto.randomUUID();
+  }
+}
 
 function getCartItems() {
   return state.products
@@ -43,20 +63,53 @@ async function loadProducts() {
 }
 
 function renderProducts() {
-  productList.innerHTML = state.products
+  const searchTerms = searchQuery.split(/\s+/).filter(Boolean);
+  const filteredProducts = state.products.filter((product) => {
+    const matchesFilter = activeFilter === 'all' || product.category === activeFilter;
+    const categoryTerms = product.category === 'book'
+      ? 'книга практическое руководство'
+      : product.category === 'service'
+        ? 'услуга консультация'
+        : 'бесплатное руководство';
+    const searchableText = `${product.title} ${product.description} ${categoryTerms}`.toLocaleLowerCase('ru');
+    return matchesFilter && searchTerms.every((term) => searchableText.includes(term));
+  });
+
+  catalogResults.textContent = `Найдено: ${filteredProducts.length}`;
+  if (!filteredProducts.length) {
+    productList.innerHTML = '<p class="empty-message catalog-empty">Ничего не найдено. Попробуйте изменить запрос или фильтр.</p>';
+    return;
+  }
+
+  productList.innerHTML = filteredProducts
     .map((product) => {
       const quantity = state.cart.get(product.id) || 0;
       const categoryLabel = product.category === 'free'
         ? 'Бесплатное руководство'
         : product.category === 'service'
           ? 'Услуга'
-          : 'PDF-книга';
+          : 'Книга и практика';
+      const coverLabel = product.category === 'service'
+        ? 'Индивидуально'
+        : product.category === 'free'
+          ? 'Материал для чтения'
+          : 'Практическое руководство';
       return `
         <article class="product-card ${quantity ? 'in-cart' : ''}">
-          <div>
+          <div class="book-cover-wrap" aria-hidden="true">
+            <div class="book-cover book-cover-${product.id}">
+              <span class="cover-mark">Капля знаний</span>
+              <span class="cover-title">${product.title}</span>
+              <span class="cover-caption">${coverLabel}</span>
+            </div>
+          </div>
+          <div class="product-content">
             <span class="badge">${categoryLabel}</span>
             <h3>${product.title}</h3>
-            <p>${product.description.replace(/\n/g, '<br>')}</p>
+            <details class="product-description">
+              <summary>О материале</summary>
+              <p>${product.description.replace(/\n/g, '<br>')}</p>
+            </details>
           </div>
           <div class="product-meta">
             <strong>${displayPrice(product.price)}</strong>
@@ -69,6 +122,24 @@ function renderProducts() {
     })
     .join('');
 }
+
+productSearch.addEventListener('input', () => {
+  searchQuery = productSearch.value.trim().toLocaleLowerCase('ru');
+  renderProducts();
+});
+
+document.querySelector('.catalog-filters').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-filter]');
+  if (!button) return;
+
+  activeFilter = button.dataset.filter;
+  filterButtons.forEach((filterButton) => {
+    const isActive = filterButton === button;
+    filterButton.classList.toggle('active', isActive);
+    filterButton.setAttribute('aria-pressed', String(isActive));
+  });
+  renderProducts();
+});
 
 function updateSummary() {
   const items = getCartItems();
@@ -199,6 +270,7 @@ checkoutForm.addEventListener('submit', async (event) => {
     name: formData.get('name'),
     phone: formData.get('phone'),
     email: formData.get('email'),
+    visitorId: getVisitorId(),
     items: items.map((item) => ({ id: item.id, quantity: item.quantity }))
   };
 

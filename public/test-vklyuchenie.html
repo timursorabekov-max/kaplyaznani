@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Тест «Где твой Термометр?» — оцените своё состояние и узнайте текущий этаж." />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Тест «Где твой Термометр?» · Капля Знаний</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/test-vklyuchenie.css" />
+    <script src="/thermometer.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container nav">
+        <a class="brand" href="/" aria-label="На главную страницу Капля Знаний">
+          <span>Капля Знаний</span>
+        </a>
+        <nav aria-label="Навигация">
+          <a href="/">Главная</a>
+          <a href="/#catalog">Книги</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container thermometer-page">
+      <a class="back-link" href="/">← На главную</a>
+      <section class="thermometer-intro">
+        <span class="eyebrow">Практика самонаблюдения</span>
+        <h1>Где твой <span>Термометр?</span></h1>
+        <p>34 вопроса помогут оценить ваше состояние сейчас. Тест не является медицинской диагностикой и не заменяет консультацию специалиста.</p>
+      </section>
+
+      <section id="identity-panel" class="thermometer-card">
+        <h2>Перед началом</h2>
+        <p class="form-note">Укажите ФИО и выберите вариант теста. После прохождения мы сохраним ФИО, выбранный вариант и итоговый этаж в закрытой статистике сайта. Отдельные ответы на вопросы не сохраняются.</p>
+        <form id="identity-form" class="identity-form">
+          <label>
+            ФИО
+            <input id="participant-name" name="name" type="text" autocomplete="name" minlength="5" maxlength="200" placeholder="Фамилия, имя, отчество" required />
+          </label>
+          <fieldset>
+            <legend>Выберите вариант теста</legend>
+            <label class="choice-label"><input type="radio" name="gender" value="women" required /> Женский тест</label>
+            <label class="choice-label"><input type="radio" name="gender" value="men" required /> Мужской тест</label>
+          </fieldset>
+          <label class="consent-label">
+            <input id="test-consent" type="checkbox" required />
+            <span>Согласен(на) на сохранение ФИО и итогового результата теста в закрытой статистике школы для учёта прохождений.</span>
+          </label>
+          <button type="submit" class="primary-btn">Начать тест</button>
+        </form>
+      </section>
+
+      <section id="test-panel" class="thermometer-card" hidden>
+        <div class="test-heading">
+          <div>
+            <span class="eyebrow" id="question-block">Вопрос 1 из 34</span>
+            <h2 id="question-title"></h2>
+          </div>
+          <span id="question-counter" class="question-counter">1 / 34</span>
+        </div>
+        <div class="progress-track" aria-hidden="true"><span id="test-progress"></span></div>
+        <div id="question-options" class="answer-options" role="group" aria-label="Оценка от 0 до 10"></div>
+        <p id="answer-error" class="test-error" role="status" aria-live="polite"></p>
+        <div class="test-navigation">
+          <button id="previous-question" type="button" class="secondary-btn">← Назад</button>
+          <button id="next-question" type="button" class="primary-btn">Далее →</button>
+        </div>
+      </section>
+
+      <section id="result-panel" class="thermometer-card result-panel" aria-live="polite" hidden>
+        <span class="eyebrow">Ваш результат</span>
+        <h2 id="result-floor"></h2>
+        <p id="result-zone" class="result-zone"></p>
+        <p id="result-description"></p>
+        <div class="range-results">
+          <span>0–2: <strong id="range-low">0</strong></span>
+          <span>3–5: <strong id="range-mid">0</strong></span>
+          <span>6–8: <strong id="range-high">0</strong></span>
+          <span>9–10: <strong id="range-top">0</strong></span>
+        </div>
+        <p id="save-status" class="save-status" role="status" aria-live="polite"></p>
+        <div class="result-actions">
+          <button id="retry-save" type="button" class="secondary-btn" hidden>Повторить сохранение</button>
+          <button id="restart-test" type="button" class="primary-btn">Пройти заново</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

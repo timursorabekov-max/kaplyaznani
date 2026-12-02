@@ -92,6 +92,7 @@
               <li>Методики, помогающие понять динамику общения и доверия</li>
               <li>Решения для финансовых вопросов, целей и внутренней гармонии</li>
             </ul>
+            <a class="secondary-btn test-cta" href="/test/vklyuchenie">Пройти тест «Где твой Термометр?»</a>
           </div>
           <div class="quote-card">
             <p>
@@ -107,7 +108,20 @@
           <div class="section-heading">
             <span class="eyebrow">Каталог</span>
             <h2>Книги и практики</h2>
-            <p>Все материалы представлены в PDF-формате.</p>
+            <p>Выберите тему, посмотрите формат и добавьте подходящий материал в корзину.</p>
+          </div>
+          <div class="catalog-tools">
+            <label class="catalog-search">
+              <span class="visually-hidden">Поиск по материалам</span>
+              <input id="product-search" type="search" placeholder="Например, тревога или семья" autocomplete="off" />
+            </label>
+            <div class="catalog-filters" role="group" aria-label="Фильтр материалов">
+              <button type="button" class="filter-button active" data-filter="all" aria-pressed="true">Все материалы</button>
+              <button type="button" class="filter-button" data-filter="book" aria-pressed="false">Книги и практики</button>
+              <button type="button" class="filter-button" data-filter="service" aria-pressed="false">Консультации</button>
+              <button type="button" class="filter-button" data-filter="free" aria-pressed="false">Бесплатное</button>
+            </div>
+            <p id="catalog-results" class="catalog-results" aria-live="polite"></p>
           </div>
           <div id="product-list" class="product-list" aria-live="polite"></div>
         </div>

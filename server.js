@@ -66,7 +66,7 @@ const products = [
     id: 'book-inclusion',
     title: 'Включение',
     category: 'book',
-    price: 10000,
+    price: 12000,
     description: 'Эта книга — не про мотивацию, позитивное мышление или «возьми себя в руки». Это пошаговая система возвращения к себе и состоянию, которое было в детстве, до того, как тебя научили бояться.\n\nВы узнаете, почему 90% людей живут на автопилоте; как выученная беспомощность превращает вас в щуку, которая умирает от голода, окружённая едой; как Термометр состояния (от −6 до +6) показывает, где вы теряете, а где приобретаете; и какие 4 инструмента включают вас за 40 дней.\n\nАдреналин — это потеря. Эндорфин — это приобретение. Перестаньте быть белкой в колесе. Станьте белкой на дереве.',
     slug: 'vklyuchenie'
   },
@@ -116,6 +116,11 @@ app.get('/program/vklyuchenie', (req, res) => {
       res.status(500).send('Не удалось открыть программу. Попробуйте позже.');
     }
   });
+});
+
+app.get('/test/vklyuchenie', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return res.sendFile(path.join(__dirname, 'public', 'test-vklyuchenie.html'));
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -169,6 +174,43 @@ app.post('/api/analytics/visit', async (req, res) => {
   } catch (error) {
     console.error('Analytics visit could not be recorded:', error);
     return res.status(502).json({ error: 'Не удалось сохранить посещение.' });
+  }
+});
+
+app.post('/api/analytics/test-result', async (req, res) => {
+  const { name, gender, answers, testId, visitorId, consent } = req.body || {};
+  const normalizedName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  if (
+    consent !== true ||
+    normalizedName.length < 5 || normalizedName.length > 200 ||
+    !['women', 'men'].includes(gender) ||
+    !isUuid(testId) ||
+    !isUuid(visitorId) ||
+    !Array.isArray(answers) || answers.length !== 34 ||
+    answers.some((answer) => !Number.isInteger(answer) || answer < 0 || answer > 10)
+  ) {
+    return res.status(400).json({ error: 'Укажите ФИО, подтвердите согласие и проверьте ответы теста.' });
+  }
+
+  const result = calculateThermometerResult(answers);
+  try {
+    await postToGoogleSheet({
+      action: 'recordTestResult',
+      testResult: {
+        testId: testId.toLowerCase(),
+        visitorId: visitorId.toLowerCase(),
+        name: normalizedName,
+        gender,
+        zone: result.zone,
+        floor: result.floor,
+        average: result.average,
+        ranges: result.ranges
+      }
+    });
+    return res.json({ ok: true, result });
+  } catch (error) {
+    console.error('Thermometer test result could not be recorded:', error);
+    return res.status(502).json({ error: 'Не удалось сохранить результат в статистику. Попробуйте сохранить ещё раз.' });
   }
 });
 
@@ -462,6 +504,7 @@ async function deliverPaidOrder(order) {
 
 async function refreshOrderPayment(order) {
   if (order.emailSentAt) {
+    await recordPaidOrderAnalytics(order);
     return { state: 'paid', delivered: true };
   }
   if (!isHalykConfigured()) {
@@ -472,6 +515,7 @@ async function refreshOrderPayment(order) {
   if (result.state === 'paid') {
     order.status = 'paid';
     order.paidAt = order.paidAt || new Date().toISOString();
+    await recordPaidOrderAnalytics(order);
     await deliverPaidOrder(order);
     return { state: 'paid', delivered: true };
   }
@@ -479,6 +523,57 @@ async function refreshOrderPayment(order) {
     order.status = result.state;
   }
   return { state: result.state, delivered: false };
+}
+
+async function recordPaidOrderAnalytics(order) {
+  if (order.analyticsPurchaseRecordedAt) return;
+  try {
+    await postToGoogleSheet({
+      action: 'recordPurchase',
+      purchase: {
+        orderId: order.id,
+        visitorId: order.visitorId,
+        total: order.total,
+        items: order.items.map(({ id, quantity }) => ({ id, quantity }))
+      }
+    });
+    order.analyticsPurchaseRecordedAt = new Date().toISOString();
+  } catch (error) {
+    console.error('Paid purchase could not be recorded in analytics:', error);
+  }
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
+}
+
+function calculateThermometerResult(answers) {
+  const average = answers.reduce((sum, answer) => sum + answer, 0) / answers.length;
+  let floor;
+  let zone;
+  let description;
+  if (average < 1.5) { floor = '-6'; zone = 'Красная зона'; description = 'Критическое истощение.'; }
+  else if (average < 2.5) { floor = '-5'; zone = 'Красная зона'; description = 'Хаос и отчаяние.'; }
+  else if (average < 3.5) { floor = '-4'; zone = 'Красная зона'; description = 'Апатия и бессилие.'; }
+  else if (average < 4.5) { floor = '-3'; zone = 'Красная зона'; description = 'Паника и страх.'; }
+  else if (average < 5.5) { floor = '-2'; zone = 'Красная зона'; description = 'Раздражение и стресс.'; }
+  else if (average < 6.3) { floor = '-1'; zone = 'Красная зона'; description = 'Тревога и напряжение.'; }
+  else if (average < 7) { floor = '0'; zone = 'Серая зона'; description = 'Порог выбора. Автопилот.'; }
+  else if (average < 7.5) { floor = '+1'; zone = 'Зелёная зона'; description = 'Ровное состояние.'; }
+  else if (average < 8) { floor = '+2'; zone = 'Зелёная зона'; description = 'Тепло и довольство.'; }
+  else if (average < 8.5) { floor = '+3'; zone = 'Зелёная зона'; description = 'Уверенность и радость.'; }
+  else if (average < 9) { floor = '+4'; zone = 'Зелёная зона'; description = 'Энтузиазм и азарт.'; }
+  else if (average < 9.5) { floor = '+5'; zone = 'Зелёная зона'; description = 'Поток и счастье.'; }
+  else { floor = '+6'; zone = 'Зелёная зона'; description = 'Пиковый экстаз.'; }
+
+  const ranges = { low: 0, mid: 0, high: 0, top: 0 };
+  answers.forEach((answer) => {
+    if (answer <= 2) ranges.low += 1;
+    else if (answer <= 5) ranges.mid += 1;
+    else if (answer <= 8) ranges.high += 1;
+    else ranges.top += 1;
+  });
+  return { floor, zone, description, average: Number(average.toFixed(2)), ranges };
 }
 
 function buildDeliveryText(order) {
@@ -579,7 +674,7 @@ app.get('/api/catalog', (req, res) => {
 });
 
 app.post('/api/create-order', async (req, res) => {
-  const { name, email, phone, items } = req.body || {};
+  const { name, email, phone, items, visitorId } = req.body || {};
 
   if (
     typeof name !== 'string' || !name.trim() ||
@@ -588,6 +683,9 @@ app.post('/api/create-order', async (req, res) => {
     !Array.isArray(items) || items.length === 0
   ) {
     return res.status(400).json({ error: 'Заполните имя, телефон, email и выберите хотя бы один товар.' });
+  }
+  if (visitorId !== undefined && !isUuid(visitorId)) {
+    return res.status(400).json({ error: 'Не удалось определить сессию покупателя. Обновите страницу и попробуйте ещё раз.' });
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -620,6 +718,7 @@ app.post('/api/create-order', async (req, res) => {
     name: name.trim(),
     email: email.trim(),
     phone: phone.trim(),
+    visitorId: visitorId ? visitorId.toLowerCase() : randomUUID(),
     items: selectedProducts,
     total,
     status: 'pending',

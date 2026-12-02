@@ -27,7 +27,7 @@ services:
       - key: BOOK_ACCESS_SECRET
         sync: false
       - key: GOOGLE_MAILER_URL
-        sync: false
+        value: https://script.google.com/macros/s/AKfycbxeSgXKcAr3dD7AfiK4pP9qknGtP2YBxTDYSj_PLXS3-n1R-yA0qfMARvWSjrXZb_UL/exec
       - key: GOOGLE_MAILER_SECRET
         sync: false
       - key: CRM_ADMIN_PASSWORD
