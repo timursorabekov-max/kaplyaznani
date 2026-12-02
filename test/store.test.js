@@ -106,6 +106,47 @@ test("thermometer result requires consent and stores only the scored summary", a
   }
 });
 
+test("thermometer result explains when the Apps Script secret is missing", async () => {
+  const envKeys = ["GOOGLE_MAILER_URL", "GOOGLE_MAILER_SECRET"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  Object.assign(process.env, {
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    return Response.json({ success: false, error: "Mailer secret is not configured." });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/analytics/test-result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Покупатель Тестовый",
+          gender: "women",
+          answers: Array(34).fill(8),
+          testId: "94c85de0-73ce-4a2d-b3c5-b3565d30f9e3",
+          visitorId: "34c85de0-73ce-4a2d-b3c5-b3565d30f9e3",
+          consent: true
+        })
+      });
+      assert.equal(response.status, 502);
+      const data = await response.json();
+      assert.match(data.error, /MAILER_SECRET/);
+      assert.match(data.error, /GOOGLE_MAILER_SECRET/);
+    });
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("checkout requires phone and calculates cart quantities from catalog prices", async () => {
   await withServer(async (baseUrl) => {
     const missingPhoneResponse = await fetch(`${baseUrl}/api/create-order`, {

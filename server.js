@@ -210,7 +210,18 @@ app.post('/api/analytics/test-result', async (req, res) => {
     return res.json({ ok: true, result });
   } catch (error) {
     console.error('Thermometer test result could not be recorded:', error);
-    return res.status(502).json({ error: 'Не удалось сохранить результат в статистику. Попробуйте сохранить ещё раз.' });
+    const errorMessage = error.message || '';
+    if (errorMessage.includes('Mailer secret is not configured.')) {
+      return res.status(502).json({
+        error: 'Apps Script не настроен: добавьте Script Property MAILER_SECRET с тем же значением, что GOOGLE_MAILER_SECRET в Render.'
+      });
+    }
+    if (errorMessage.includes('Spreadsheet ID is not configured.')) {
+      return res.status(502).json({
+        error: 'Apps Script не настроен: добавьте Script Property SPREADSHEET_ID с ID вашей Google Таблицы.'
+      });
+    }
+    return res.status(502).json({ error: 'Не удалось сохранить результат в статистику. Проверьте настройки Google Apps Script и попробуйте ещё раз.' });
   }
 });
 
