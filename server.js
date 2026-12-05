@@ -66,7 +66,7 @@ const products = [
     id: 'book-inclusion',
     title: 'Включение',
     category: 'book',
-    price: 100,
+    price: 12000,
     description: 'Эта книга — не про мотивацию, позитивное мышление или «возьми себя в руки». Это пошаговая система возвращения к себе и состоянию, которое было в детстве, до того, как тебя научили бояться.\n\nВы узнаете, почему 90% людей живут на автопилоте; как выученная беспомощность превращает вас в щуку, которая умирает от голода, окружённая едой; как Термометр состояния (от −6 до +6) показывает, где вы теряете, а где приобретаете; и какие 4 инструмента включают вас за 40 дней.\n\nАдреналин — это потеря. Эндорфин — это приобретение. Перестаньте быть белкой в колесе. Станьте белкой на дереве.',
     slug: 'vklyuchenie'
   },
@@ -661,24 +661,31 @@ async function sendOrderEmail(order) {
     .filter((item) => item.category === 'book' && !item.accessUrl && item.id !== 'book-inclusion')
     .map((item) => item.title);
 
+  if (!order.customerEmailSentAt) {
+    await sendEmail({
+      to: order.email,
+      subject: `Ваши материалы — заказ ${order.id}`,
+      text: buildDeliveryText(order),
+      html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${order.id}</p>${order.items.map((item) => `<p>- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${order.accessLinks.length ? `<p>Доступ к материалам:</p>${order.accessLinks.map((link) => `<p><a href="${link}">${link}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${order.accessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com'}</p>`
+    });
+    order.customerEmailSentAt = new Date().toISOString();
+  }
+
   if (
     order.items.some((item) => item.id === 'book-inclusion') &&
     !order.inclusionOwnerNotifiedAt
   ) {
-    await sendEmail({
-      to: process.env.STORE_NOTIFICATION_EMAIL || process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com',
-      subject: `Оплачена «Включение» — заказ ${order.id}`,
-      text: buildInclusionNotificationText(order)
-    });
-    order.inclusionOwnerNotifiedAt = new Date().toISOString();
+    try {
+      await sendEmail({
+        to: process.env.STORE_NOTIFICATION_EMAIL || process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com',
+        subject: `Оплачена «Включение» — заказ ${order.id}`,
+        text: buildInclusionNotificationText(order)
+      });
+      order.inclusionOwnerNotifiedAt = new Date().toISOString();
+    } catch (error) {
+      console.error('Store Inclusion notification email failed after customer delivery:', error);
+    }
   }
-
-  await sendEmail({
-    to: order.email,
-    subject: `Ваши материалы — заказ ${order.id}`,
-    text: buildDeliveryText(order),
-    html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${order.id}</p>${order.items.map((item) => `<p>- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${order.accessLinks.length ? `<p>Доступ к материалам:</p>${order.accessLinks.map((link) => `<p><a href="${link}">${link}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${order.accessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com'}</p>`
-  });
 
   return true;
 }

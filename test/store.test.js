@@ -28,7 +28,7 @@ test("catalog endpoint returns current products and prices", async () => {
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.products.length, 8);
-    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 100);
+    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 12000);
     assert.equal(data.products.find((product) => product.id === "consultation").price, 100000);
     assert.equal(data.products.find((product) => product.id === "consultation").category, "service");
     assert.equal(data.products.find((product) => product.id === "book-happy-woman").price, 4700);
@@ -249,7 +249,7 @@ test("consultation order uses the listed price and has no PDF delivery link", as
   });
 });
 
-test("Inclusion checkout amount matches the new catalog price", async () => {
+test("Inclusion checkout uses the restored catalog price", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/create-order`, {
       method: "POST",
@@ -263,9 +263,9 @@ test("Inclusion checkout amount matches the new catalog price", async () => {
     });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.order.items[0].price, 100);
-    assert.equal(data.order.total, 100);
-    assert.equal(data.payment.amount, 100);
+    assert.equal(data.order.items[0].price, 12000);
+    assert.equal(data.order.total, 12000);
+    assert.equal(data.payment.amount, 12000);
   });
 });
 
@@ -331,7 +331,7 @@ test("Inclusion order email contains a signed link to the private 40-day program
     const emailText = appModule.buildDeliveryText({
       id: orderId,
       items: [inclusion],
-      total: 100,
+      total: 12000,
       accessLinks: [accessLink]
     });
     assert.ok(emailText.includes(accessLink));
@@ -353,7 +353,7 @@ test("Inclusion order email contains a signed link to the private 40-day program
   }
 });
 
-test("paid Inclusion delivery notifies the store email with buyer contact details", async () => {
+test("Inclusion buyer receives the access link even if store notification fails", async () => {
   const envKeys = [
     "GOOGLE_MAILER_URL",
     "GOOGLE_MAILER_SECRET",
@@ -363,6 +363,8 @@ test("paid Inclusion delivery notifies the store email with buyer contact detail
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   const sentMessages = [];
   const originalFetch = global.fetch;
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
   Object.assign(process.env, {
     GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
     GOOGLE_MAILER_SECRET: "test-mailer-secret",
@@ -374,8 +376,12 @@ test("paid Inclusion delivery notifies the store email with buyer contact detail
     const message = JSON.parse(options.body);
     assert.equal(message.secret, "test-mailer-secret");
     sentMessages.push(message);
+    if (message.to === process.env.STORE_NOTIFICATION_EMAIL) {
+      return Response.json({ success: false, error: "simulated mail failure" }, { status: 503 });
+    }
     return Response.json({ success: true });
   };
+  console.error = (...args) => loggedErrors.push(args.join(" "));
 
   try {
     const inclusion = appModule.products.find((product) => product.id === "book-inclusion");
@@ -392,19 +398,22 @@ test("paid Inclusion delivery notifies the store email with buyer contact detail
     await appModule.sendOrderEmail(order);
 
     assert.equal(sentMessages.length, 2);
-    assert.equal(sentMessages[0].to, "timursorabekov@gmail.com");
-    assert.match(sentMessages[0].subject, /Включение/);
-    assert.match(sentMessages[0].text, /Покупатель Тестовый/);
-    assert.match(sentMessages[0].text, /\+77001234567/);
-    assert.match(sentMessages[0].text, /buyer@example\.com/);
-    assert.match(sentMessages[0].text, /TS-paid-inclusion/);
-    assert.equal(sentMessages[0].text.includes("signed-token"), false);
-    assert.equal(sentMessages[1].to, "buyer@example.com");
-    assert.match(sentMessages[1].text, /signed-token/);
-    assert.match(sentMessages[1].html, /signed-token/);
-    assert.ok(order.inclusionOwnerNotifiedAt);
+    assert.equal(sentMessages[0].to, "buyer@example.com");
+    assert.match(sentMessages[0].text, /signed-token/);
+    assert.match(sentMessages[0].html, /signed-token/);
+    assert.equal(sentMessages[1].to, "timursorabekov@gmail.com");
+    assert.match(sentMessages[1].subject, /Включение/);
+    assert.match(sentMessages[1].text, /Покупатель Тестовый/);
+    assert.match(sentMessages[1].text, /\+77001234567/);
+    assert.match(sentMessages[1].text, /buyer@example\.com/);
+    assert.match(sentMessages[1].text, /TS-paid-inclusion/);
+    assert.equal(sentMessages[1].text.includes("signed-token"), false);
+    assert.equal(order.inclusionOwnerNotifiedAt, undefined);
+    assert.ok(order.customerEmailSentAt);
+    assert.ok(loggedErrors.some((message) => message.includes("Store Inclusion notification email failed")));
   } finally {
     global.fetch = originalFetch;
+    console.error = originalConsoleError;
     for (const [key, value] of Object.entries(originalEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -607,13 +616,14 @@ test("traffic CRM explains Apps Script analytics configuration errors", async ()
   }
 });
 
-test("confirmed Halyk payments are recorded once as paid buyers", async () => {
+test("confirmed Halyk payments deliver all purchased materials and record buyers once", async () => {
   const envKeys = [
     "HALYK_EPAY_CLIENT_ID",
     "HALYK_EPAY_CLIENT_SECRET",
     "HALYK_EPAY_TERMINAL_ID",
     "GOOGLE_MAILER_URL",
-    "GOOGLE_MAILER_SECRET"
+    "GOOGLE_MAILER_SECRET",
+    "STORE_NOTIFICATION_EMAIL"
   ];
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   const originalFetch = global.fetch;
@@ -626,7 +636,8 @@ test("confirmed Halyk payments are recorded once as paid buyers", async () => {
     HALYK_EPAY_CLIENT_SECRET: "test-client-secret",
     HALYK_EPAY_TERMINAL_ID: "test-terminal",
     GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
-    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+    GOOGLE_MAILER_SECRET: "test-sheet-secret",
+    STORE_NOTIFICATION_EMAIL: "store@example.com"
   });
   console.error = () => {};
   global.fetch = async (input, options = {}) => {
@@ -642,7 +653,7 @@ test("confirmed Halyk payments are recorded once as paid buyers", async () => {
         resultCode: "100",
         transaction: {
           invoiceID: decodeURIComponent(url.split("/").pop()),
-          amount: 9900,
+          amount: 21900,
           currency: "KZT",
           terminalID: "test-terminal",
           statusName: "CHARGE"
@@ -664,7 +675,10 @@ test("confirmed Halyk payments are recorded once as paid buyers", async () => {
           email: "buyer@example.com",
           phone: "+77000000000",
           visitorId,
-          items: [{ id: "book-simpler-life" }]
+          items: [
+            { id: "book-simpler-life" },
+            { id: "book-inclusion" }
+          ]
         })
       });
       const { order } = await createResponse.json();
@@ -691,8 +705,23 @@ test("confirmed Halyk payments are recorded once as paid buyers", async () => {
       assert.equal(recordedPurchases.length, 1);
       assert.equal(recordedPurchases[0].purchase.orderId, order.id);
       assert.equal(recordedPurchases[0].purchase.visitorId, visitorId);
-      assert.equal(recordedPurchases[0].purchase.total, 9900);
+      assert.equal(recordedPurchases[0].purchase.total, 21900);
+      assert.deepEqual(recordedPurchases[0].purchase.items, [
+        { id: "book-simpler-life", quantity: 1 },
+        { id: "book-inclusion", quantity: 1 }
+      ]);
       assert.equal(appModule.orders.get(order.id).status, "paid");
+      assert.equal(appModule.orders.get(order.id).delivered, true);
+      const deliveryEmail = mailerRequests.find((message) => message.to === "buyer@example.com");
+      assert.ok(deliveryEmail);
+      assert.match(deliveryEmail.text, /https:\/\/drive\.google\.com\/file\/d\/1b4w7qtYAgj2tsdrojP1g0Nfa1mlCvLf2\/view/);
+      assert.match(deliveryEmail.html, /https:\/\/drive\.google\.com\/file\/d\/1b4w7qtYAgj2tsdrojP1g0Nfa1mlCvLf2\/view/);
+      const inclusionLink = deliveryEmail.text.match(/https?:\/\/\S+\/program\/vklyuchenie\?access=\S+/)?.[0];
+      assert.ok(inclusionLink);
+      const inclusionUrl = new URL(inclusionLink);
+      assert.equal(inclusionUrl.pathname, "/program/vklyuchenie");
+      const inclusionPage = await fetch(`${baseUrl}${inclusionUrl.pathname}${inclusionUrl.search}`);
+      assert.equal(inclusionPage.status, 200);
     });
   } finally {
     global.fetch = originalFetch;
@@ -742,7 +771,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
           resultCode: "100",
           transaction: {
             invoiceID: decodeURIComponent(url.split("/").pop()),
-            amount: 100,
+            amount: 12000,
             currency: "KZT",
             terminalID: "test-terminal",
             statusName: "CHARGE"
@@ -772,7 +801,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(response.status, 200);
       const data = await response.json();
       assert.match(data.scriptUrl, /\/payform\/payment-api\.js$/);
-      assert.equal(data.paymentObject.amount, 100);
+      assert.equal(data.paymentObject.amount, 12000);
       assert.equal(data.paymentObject.currency, "KZT");
       assert.equal(data.paymentObject.terminal, "test-terminal");
       assert.equal(data.paymentObject.auth.access_token, "short-lived-test-token");
@@ -782,7 +811,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(JSON.stringify(data).includes("test-client-secret"), false);
       assert.equal(paymentTokenRequest.get("client_id"), "test-client");
       assert.equal(paymentTokenRequest.get("client_secret"), "test-client-secret");
-      assert.equal(paymentTokenRequest.get("amount"), "100");
+      assert.equal(paymentTokenRequest.get("amount"), "12000");
       assert.ok(paymentTokenRequest.get("secret_hash"));
 
       const invalidCallback = await fetch(`${baseUrl}/api/payment/callback`, {
