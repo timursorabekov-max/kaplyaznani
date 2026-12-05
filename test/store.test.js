@@ -288,14 +288,15 @@ test("order response does not expose the purchased Drive download links", async 
 });
 
 test("email access links match the supplied Drive files", () => {
-  const links = appModule.buildAccessLinks([
+  const materials = [
     appModule.products.find((product) => product.id === "book-child-fears"),
     appModule.products.find((product) => product.id === "book-panic-anger"),
     appModule.products.find((product) => product.id === "life-state-thermometer"),
     appModule.products.find((product) => product.id === "book-simpler-life"),
     appModule.products.find((product) => product.id === "book-happy-woman"),
     appModule.products.find((product) => product.id === "book-your-enemy")
-  ]);
+  ];
+  const links = appModule.buildAccessLinks(materials);
 
   assert.deepEqual(links, [
     "https://drive.google.com/file/d/1qhy0hfRdeLGjxt10aS_ibO5VZ0hohK8p/view?usp=drive_link",
@@ -307,11 +308,13 @@ test("email access links match the supplied Drive files", () => {
   ]);
   const emailText = appModule.buildDeliveryText({
     id: "TS-test-order",
-    items: [appModule.products.find((product) => product.id === "book-child-fears")],
-    total: 9900,
-    accessLinks: [links[0]]
+    items: materials,
+    total: materials.reduce((sum, product) => sum + product.price, 0),
+    accessLinks: links
   });
-  assert.ok(emailText.includes(links[0]));
+  materials.forEach((product, index) => {
+    assert.ok(emailText.includes(`- ${product.title}: ${links[index]}`));
+  });
 });
 
 test("Inclusion order email contains a signed link to the private 40-day program", async () => {
@@ -335,6 +338,7 @@ test("Inclusion order email contains a signed link to the private 40-day program
       accessLinks: [accessLink]
     });
     assert.ok(emailText.includes(accessLink));
+    assert.ok(emailText.includes(`- ${inclusion.title}: ${accessLink}`));
     assert.equal(emailText.includes("ссылка на книгу «Включение» пока не настроена"), false);
 
     await withServer(async (baseUrl) => {
@@ -716,8 +720,12 @@ test("confirmed Halyk payments deliver all purchased materials and record buyers
       assert.ok(deliveryEmail);
       assert.match(deliveryEmail.text, /https:\/\/drive\.google\.com\/file\/d\/1b4w7qtYAgj2tsdrojP1g0Nfa1mlCvLf2\/view/);
       assert.match(deliveryEmail.html, /https:\/\/drive\.google\.com\/file\/d\/1b4w7qtYAgj2tsdrojP1g0Nfa1mlCvLf2\/view/);
+      assert.match(deliveryEmail.text, /- Когда жизнь проще простого: https:\/\/drive\.google\.com/);
+      assert.match(deliveryEmail.html, /<strong>Когда жизнь проще простого:<\/strong>/);
       const inclusionLink = deliveryEmail.text.match(/https?:\/\/\S+\/program\/vklyuchenie\?access=\S+/)?.[0];
       assert.ok(inclusionLink);
+      assert.ok(deliveryEmail.text.includes(`- Включение: ${inclusionLink}`));
+      assert.ok(deliveryEmail.html.includes(`<strong>Включение:</strong> <a href="${inclusionLink}">`));
       const inclusionUrl = new URL(inclusionLink);
       assert.equal(inclusionUrl.pathname, "/program/vklyuchenie");
       const inclusionPage = await fetch(`${baseUrl}${inclusionUrl.pathname}${inclusionUrl.search}`);

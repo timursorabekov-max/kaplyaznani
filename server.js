@@ -611,11 +611,12 @@ function buildDeliveryText(order) {
   const itemsText = order.items
     .map((item) => `- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})`)
     .join('\n');
+  const labeledAccessLinks = getLabeledAccessLinks(order);
   const missingLinks = order.items
     .filter((item) => item.category === 'book' && !item.accessUrl && item.id !== 'book-inclusion')
     .map((item) => item.title);
-  const accessText = order.accessLinks.length
-    ? `Доступ к материалам: ${order.accessLinks.join('\n')}${missingLinks.length ? `\n\nСсылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.` : ''}`
+  const accessText = labeledAccessLinks.length
+    ? `Доступ к материалам:\n${labeledAccessLinks.map(({ title, url }) => `- ${title}: ${url}`).join('\n')}${missingLinks.length ? `\n\nСсылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.` : ''}`
     : order.items.some((item) => item.category === 'book')
       ? `Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.`
       : 'Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.';
@@ -630,6 +631,14 @@ function buildInclusionNotificationText(order) {
     .join('\n');
 
   return `Новая оплаченная покупка «Включение»\n\nЗаказ: ${order.id}\nИмя: ${order.name}\nТелефон: ${order.phone}\nEmail покупателя: ${order.email}\n\nТовар:\n${itemsText}\n\nИтого заказа: ${formatPrice(order.total)}\n`;
+}
+
+function getLabeledAccessLinks(order) {
+  const inclusionLink = order.accessLinks.find((link) => link.includes('/program/vklyuchenie?'));
+  return order.items.flatMap((item) => {
+    const url = item.accessUrl || (item.id === 'book-inclusion' ? inclusionLink : null);
+    return url ? [{ title: item.title, url }] : [];
+  });
 }
 
 async function sendOrderEmail(order) {
@@ -660,13 +669,14 @@ async function sendOrderEmail(order) {
   const missingLinks = order.items
     .filter((item) => item.category === 'book' && !item.accessUrl && item.id !== 'book-inclusion')
     .map((item) => item.title);
+  const labeledAccessLinks = getLabeledAccessLinks(order);
 
   if (!order.customerEmailSentAt) {
     await sendEmail({
       to: order.email,
       subject: `Ваши материалы — заказ ${order.id}`,
       text: buildDeliveryText(order),
-      html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${order.id}</p>${order.items.map((item) => `<p>- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${order.accessLinks.length ? `<p>Доступ к материалам:</p>${order.accessLinks.map((link) => `<p><a href="${link}">${link}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${order.accessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com'}</p>`
+      html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${order.id}</p>${order.items.map((item) => `<p>- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${labeledAccessLinks.length ? `<p>Доступ к материалам:</p>${labeledAccessLinks.map(({ title, url }) => `<p><strong>${title}:</strong> <a href="${url}">${url}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${labeledAccessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com'}</p>`
     });
     order.customerEmailSentAt = new Date().toISOString();
   }
