@@ -28,7 +28,7 @@ test("catalog endpoint returns current products and prices", async () => {
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.products.length, 8);
-    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 12000);
+    assert.equal(data.products.find((product) => product.id === "book-inclusion").price, 100);
     assert.equal(data.products.find((product) => product.id === "consultation").price, 100000);
     assert.equal(data.products.find((product) => product.id === "consultation").category, "service");
     assert.equal(data.products.find((product) => product.id === "book-happy-woman").price, 4700);
@@ -263,9 +263,9 @@ test("Inclusion checkout amount matches the new catalog price", async () => {
     });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.order.items[0].price, 12000);
-    assert.equal(data.order.total, 12000);
-    assert.equal(data.payment.amount, 12000);
+    assert.equal(data.order.items[0].price, 100);
+    assert.equal(data.order.total, 100);
+    assert.equal(data.payment.amount, 100);
   });
 });
 
@@ -331,7 +331,7 @@ test("Inclusion order email contains a signed link to the private 40-day program
     const emailText = appModule.buildDeliveryText({
       id: orderId,
       items: [inclusion],
-      total: 12000,
+      total: 100,
       accessLinks: [accessLink]
     });
     assert.ok(emailText.includes(accessLink));
@@ -742,7 +742,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
           resultCode: "100",
           transaction: {
             invoiceID: decodeURIComponent(url.split("/").pop()),
-            amount: 12000,
+            amount: 100,
             currency: "KZT",
             terminalID: "test-terminal",
             statusName: "CHARGE"
@@ -772,7 +772,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(response.status, 200);
       const data = await response.json();
       assert.match(data.scriptUrl, /\/payform\/payment-api\.js$/);
-      assert.equal(data.paymentObject.amount, 12000);
+      assert.equal(data.paymentObject.amount, 100);
       assert.equal(data.paymentObject.currency, "KZT");
       assert.equal(data.paymentObject.terminal, "test-terminal");
       assert.equal(data.paymentObject.auth.access_token, "short-lived-test-token");
@@ -782,7 +782,7 @@ test("Halyk payment session requests an OAuth token and returns widget parameter
       assert.equal(JSON.stringify(data).includes("test-client-secret"), false);
       assert.equal(paymentTokenRequest.get("client_id"), "test-client");
       assert.equal(paymentTokenRequest.get("client_secret"), "test-client-secret");
-      assert.equal(paymentTokenRequest.get("amount"), "12000");
+      assert.equal(paymentTokenRequest.get("amount"), "100");
       assert.ok(paymentTokenRequest.get("secret_hash"));
 
       const invalidCallback = await fetch(`${baseUrl}/api/payment/callback`, {
