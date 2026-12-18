@@ -52,7 +52,7 @@ test("homepage includes accessible student review dialog", async () => {
     assert.doesNotMatch(page, /DYNAMIC_PRODUCT_SCHEMA/);
     assert.ok(page.includes('href="https://vm.tiktok.com/ZMAeJRjQw/"'));
     assert.ok(page.includes('href="https://www.instagram.com/timur.shorabekov?igsh=cDlmeWJuMnFydHJj"'));
-    assert.ok(page.includes('href="/vklyuchenie"'));
+    assert.doesNotMatch(page, /href="\/vklyuchenie"/);
     const navigation = page.match(/<nav aria-label="Главная навигация">([\s\S]*?)<\/nav>/)[1];
     assert.doesNotMatch(navigation, />Включение</);
     const schemas = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
