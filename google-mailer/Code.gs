@@ -410,6 +410,11 @@ function setupDailyCleanup() {
   }
 }
 
+function authorizeMailer() {
+  const remainingQuota = MailApp.getRemainingDailyQuota();
+  Logger.log('Mailer authorization complete. Remaining daily quota: %s', remainingQuota);
+}
+
 function cleanupExpiredData() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
