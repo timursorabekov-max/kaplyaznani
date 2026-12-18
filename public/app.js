@@ -70,6 +70,10 @@ async function loadProducts() {
     state.products = data.products || [];
     renderProducts();
     updateSummary();
+    if (window.location.hash === '#product-book-inclusion') {
+      const inclusionCard = document.getElementById('product-book-inclusion');
+      if (inclusionCard) inclusionCard.scrollIntoView({ block: 'start' });
+    }
   } catch (error) {
     productList.innerHTML = `<p class="checkout-message error">${escapeHtml(error.message || 'Не удалось загрузить каталог.')}</p>`;
   }

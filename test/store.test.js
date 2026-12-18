@@ -50,9 +50,16 @@ test("homepage includes accessible student review dialog", async () => {
     assert.match(page, /geo.region" content="KZ-ALA"/);
     assert.match(page, /"productID":"book-simpler-life"/);
     assert.doesNotMatch(page, /DYNAMIC_PRODUCT_SCHEMA/);
+    assert.ok(page.includes('href="https://vm.tiktok.com/ZMAeJRjQw/"'));
+    assert.ok(page.includes('href="https://www.instagram.com/timur.shorabekov?igsh=cDlmeWJuMnFydHJj"'));
+    assert.ok(page.includes('href="#product-book-inclusion"'));
     const schemas = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
     assert.equal(schemas.length, 2);
     schemas.forEach((schema) => assert.doesNotThrow(() => JSON.parse(schema[1])));
+    assert.deepEqual(JSON.parse(schemas[0][1])["@graph"][0].sameAs, [
+      "https://vm.tiktok.com/ZMAeJRjQw/",
+      "https://www.instagram.com/timur.shorabekov?igsh=cDlmeWJuMnFydHJj"
+    ]);
   });
 });
 
