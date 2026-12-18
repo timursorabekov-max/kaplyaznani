@@ -46,6 +46,30 @@ test("homepage includes accessible student review dialog", async () => {
     assert.match(page, /aria-modal="true"/);
     assert.match(page, /Пройти тест в Telegram/);
     assert.match(page, /Огромная благодарность за Ваш курс/);
+    assert.match(page, /rel="canonical"/);
+    assert.match(page, /geo.region" content="KZ-ALA"/);
+    assert.match(page, /"productID":"book-simpler-life"/);
+    assert.doesNotMatch(page, /DYNAMIC_PRODUCT_SCHEMA/);
+    const schemas = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+    assert.equal(schemas.length, 2);
+    schemas.forEach((schema) => assert.doesNotThrow(() => JSON.parse(schema[1])));
+  });
+});
+
+test("sitemap and robots expose public pages without listing private routes", async () => {
+  await withServer(async (baseUrl) => {
+    const sitemapResponse = await fetch(`${baseUrl}/sitemap.xml`);
+    const sitemap = await sitemapResponse.text();
+    assert.equal(sitemapResponse.status, 200);
+    assert.match(sitemap, /<loc>https?:\/\/[^<]+\/<\/loc>/);
+    assert.doesNotMatch(sitemap, /\/test\/vklyuchenie|\/admin|\/api/);
+
+    const robotsResponse = await fetch(`${baseUrl}/robots.txt`);
+    const robots = await robotsResponse.text();
+    assert.equal(robotsResponse.status, 200);
+    assert.match(robots, /Disallow: \/admin/);
+    assert.match(robots, /Disallow: \/api/);
+    assert.match(robots, /Sitemap: https:\/\/timurshorabekov\.kz\/sitemap\.xml/);
   });
 });
 
@@ -610,6 +634,120 @@ test("traffic CRM explains Apps Script analytics configuration errors", async ()
       });
       assert.equal(response.status, 502);
       assert.match((await response.json()).error, /SPREADSHEET_ID/);
+    });
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("CRM can create, edit, and archive Google Sheets catalog products", async () => {
+  const envKeys = ["CRM_ADMIN_PASSWORD", "GOOGLE_MAILER_URL", "GOOGLE_MAILER_SECRET"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  const originalProducts = appModule.products.map((product) => ({ ...product }));
+  let sheetProducts = originalProducts.map((product) => ({ ...product }));
+  Object.assign(process.env, {
+    CRM_ADMIN_PASSWORD: "crm-test-password",
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    const request = JSON.parse(options.body);
+    if (request.action === "getProducts") return Response.json({ success: true, products: sheetProducts });
+    if (request.action === "saveProducts") {
+      sheetProducts = request.products;
+      return Response.json({ success: true });
+    }
+    throw new Error(`Unexpected Apps Script action: ${request.action}`);
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const authorization = `Basic ${Buffer.from("admin:crm-test-password").toString("base64")}`;
+      const headers = { Authorization: authorization, "Content-Type": "application/json" };
+      const payload = {
+        id: "test-admin-product",
+        title: "<img src=x onerror=alert(1)>",
+        category: "book",
+        price: 2500,
+        description: "Test description",
+        slug: "test-admin-product",
+        accessUrl: "",
+        active: true
+      };
+      const created = await fetch(`${baseUrl}/api/admin/products`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload)
+      });
+      assert.equal(created.status, 201);
+
+      const updated = await fetch(`${baseUrl}/api/admin/products/${payload.id}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ ...payload, title: "Updated test product", price: 3500 })
+      });
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).product.price, 3500);
+
+      const catalog = await fetch(`${baseUrl}/api/catalog`);
+      const catalogProducts = (await catalog.json()).products;
+      assert.equal(catalogProducts.find((product) => product.id === payload.id).price, 3500);
+
+      const archived = await fetch(`${baseUrl}/api/admin/products/${payload.id}`, {
+        method: "DELETE",
+        headers: { Authorization: authorization }
+      });
+      assert.equal(archived.status, 200);
+      const publicCatalog = await fetch(`${baseUrl}/api/catalog`);
+      assert.equal((await publicCatalog.json()).products.some((product) => product.id === payload.id), false);
+
+      const homepage = await fetch(baseUrl);
+      assert.doesNotMatch(await homepage.text(), /<img src=x onerror=alert\(1\)>/);
+    });
+  } finally {
+    appModule.products.splice(0, appModule.products.length, ...originalProducts);
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("CRM email test sends through the configured Google Apps Script", async () => {
+  const envKeys = ["CRM_ADMIN_PASSWORD", "GOOGLE_MAILER_URL", "GOOGLE_MAILER_SECRET"];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  let mailRequest;
+  Object.assign(process.env, {
+    CRM_ADMIN_PASSWORD: "crm-test-password",
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-deployment/exec",
+    GOOGLE_MAILER_SECRET: "test-sheet-secret"
+  });
+  global.fetch = async (input, options = {}) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    mailRequest = JSON.parse(options.body);
+    return Response.json({ success: true });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const authorization = `Basic ${Buffer.from("admin:crm-test-password").toString("base64")}`;
+      const response = await fetch(`${baseUrl}/api/admin/email-test`, {
+        method: "POST",
+        headers: { Authorization: authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({ to: "buyer@example.com" })
+      });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).ok, true);
+      assert.equal(mailRequest.action, "sendEmail");
+      assert.equal(mailRequest.to, "buyer@example.com");
     });
   } finally {
     global.fetch = originalFetch;

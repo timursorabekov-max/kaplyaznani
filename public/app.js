@@ -49,6 +49,16 @@ function displayPrice(price) {
   return price === 0 ? 'Бесплатно' : priceFormatter.format(price);
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
 async function loadProducts() {
   try {
     const response = await fetch('/api/catalog');
@@ -61,7 +71,7 @@ async function loadProducts() {
     renderProducts();
     updateSummary();
   } catch (error) {
-    productList.innerHTML = `<p class="checkout-message error">${error.message || 'Не удалось загрузить каталог.'}</p>`;
+    productList.innerHTML = `<p class="checkout-message error">${escapeHtml(error.message || 'Не удалось загрузить каталог.')}</p>`;
   }
 }
 
@@ -97,28 +107,31 @@ function renderProducts() {
         : product.category === 'free'
           ? 'Материал для чтения'
           : 'Практическое руководство';
+      const safeId = escapeHtml(product.id);
+      const safeTitle = escapeHtml(product.title);
+      const safeDescription = escapeHtml(product.description).replace(/\n/g, '<br>');
       return `
-        <article class="product-card ${quantity ? 'in-cart' : ''}">
+        <article id="product-${safeId}" class="product-card ${quantity ? 'in-cart' : ''}">
           <div class="book-cover-wrap" aria-hidden="true">
-            <div class="book-cover book-cover-${product.id}">
+            <div class="book-cover book-cover-${safeId}">
               <span class="cover-mark">Капля знаний</span>
-              <span class="cover-title">${product.title}</span>
+              <span class="cover-title">${safeTitle}</span>
               <span class="cover-caption">${coverLabel}</span>
             </div>
           </div>
           <div class="product-content">
             <span class="badge">${categoryLabel}</span>
             <h3>${product.id === 'book-inclusion'
-              ? `<a class="inclusion-test-link" href="/test/vklyuchenie" aria-label="Пройти тест «Где твой Термометр?» по книге Включение">${product.title}</a>`
-              : product.title}</h3>
+              ? `<a class="inclusion-test-link" href="/test/vklyuchenie" aria-label="Пройти тест «Где твой Термометр?» по книге Включение">${safeTitle}</a>`
+              : safeTitle}</h3>
             <details class="product-description">
               <summary>О материале</summary>
-              <p>${product.description.replace(/\n/g, '<br>')}</p>
+              <p>${safeDescription}</p>
             </details>
           </div>
           <div class="product-meta">
             <strong>${displayPrice(product.price)}</strong>
-            <button type="button" data-action="add" data-id="${product.id}" class="mini-btn">
+            <button type="button" data-action="add" data-id="${safeId}" class="mini-btn">
               ${quantity ? `В корзине · ${quantity} шт.` : 'В корзину'}
             </button>
           </div>
@@ -167,14 +180,14 @@ function updateSummary() {
           (item) => `
             <div class="cart-item">
               <div class="cart-item-info">
-                <strong>${item.title}</strong>
+                <strong>${escapeHtml(item.title)}</strong>
                 <span>${displayPrice(item.price)} за шт.</span>
               </div>
-              <div class="cart-item-controls" aria-label="Количество: ${item.title}">
-                <button type="button" data-action="decrease" data-id="${item.id}" aria-label="Уменьшить количество: ${item.title}">−</button>
+              <div class="cart-item-controls" aria-label="Количество: ${escapeHtml(item.title)}">
+                <button type="button" data-action="decrease" data-id="${escapeHtml(item.id)}" aria-label="Уменьшить количество: ${escapeHtml(item.title)}">−</button>
                 <span>${item.quantity}</span>
-                <button type="button" data-action="increase" data-id="${item.id}" aria-label="Увеличить количество: ${item.title}">+</button>
-                <button type="button" data-action="remove" data-id="${item.id}" class="remove-item">Удалить</button>
+                <button type="button" data-action="increase" data-id="${escapeHtml(item.id)}" aria-label="Увеличить количество: ${escapeHtml(item.title)}">+</button>
+                <button type="button" data-action="remove" data-id="${escapeHtml(item.id)}" class="remove-item">Удалить</button>
               </div>
               <strong class="cart-item-total">${displayPrice(item.price * item.quantity)}</strong>
             </div>

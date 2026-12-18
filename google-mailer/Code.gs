@@ -35,12 +35,96 @@ function doPost(event) {
         return recordTestResult(request);
       case 'getAnalytics':
         return getAnalytics();
+      case 'getProducts':
+        return getProducts_(request);
+      case 'saveProducts':
+        return saveProducts_(request);
       default:
         return jsonResponse({ success: false, error: 'Unsupported action.' });
     }
   } catch (error) {
     return jsonResponse({ success: false, error: String(error.message || error) });
   }
+}
+
+function getProducts_(request) {
+  const headers = ['ID', 'Название', 'Категория', 'Цена', 'Описание', 'URL', 'Материал', 'Активен'];
+  const sheet = getOrCreateSheet('Каталог', headers);
+  if (sheet.getLastRow() < 2) {
+    const defaults = request.defaultProducts;
+    if (!Array.isArray(defaults) || defaults.length < 1 || defaults.length > 100) {
+      return jsonResponse({ success: false, error: 'Product catalog is empty and no defaults were provided.' });
+    }
+    const result = saveProducts_({ products: defaults });
+    if (JSON.parse(result.getContent()).success !== true) return result;
+  }
+
+  const lastRow = sheet.getLastRow();
+  const rows = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  const products = rows.map((row) => ({
+    id: String(row[0] || ''),
+    title: String(row[1] || ''),
+    category: String(row[2] || ''),
+    price: Number(row[3]),
+    description: String(row[4] || ''),
+    slug: String(row[5] || ''),
+    accessUrl: String(row[6] || ''),
+    active: row[7] === true || String(row[7]).toLowerCase() === 'true'
+  }));
+  return jsonResponse({ success: true, products: products });
+}
+
+function saveProducts_(request) {
+  const products = request.products;
+  if (!Array.isArray(products) || products.length < 1 || products.length > 100) {
+    return jsonResponse({ success: false, error: 'Product catalog must contain between 1 and 100 products.' });
+  }
+
+  const ids = {};
+  for (const product of products) {
+    if (
+      !product ||
+      !/^[a-z0-9][a-z0-9-]{0,79}$/.test(String(product.id || '')) ||
+      ids[product.id] ||
+      !String(product.title || '').trim() ||
+      String(product.title).length > 160 ||
+      !['book', 'service', 'free'].includes(product.category) ||
+      !Number.isSafeInteger(Number(product.price)) ||
+      Number(product.price) < 0 ||
+      Number(product.price) > 100000000 ||
+      String(product.description || '').length > 5000 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(product.slug || '')) ||
+      (product.accessUrl && !/^https:\/\//i.test(String(product.accessUrl))) ||
+      typeof product.active !== 'boolean'
+    ) {
+      return jsonResponse({ success: false, error: 'Invalid product catalog record.' });
+    }
+    ids[product.id] = true;
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const headers = ['ID', 'Название', 'Категория', 'Цена', 'Описание', 'URL', 'Материал', 'Активен'];
+    const sheet = getOrCreateSheet('Каталог', headers);
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    const rows = products.map((product) => [
+      safeSheetText(product.id, 80),
+      safeSheetText(product.title, 160),
+      safeSheetText(product.category, 20),
+      Number(product.price),
+      safeSheetText(product.description, 5000),
+      safeSheetText(product.slug, 120),
+      safeSheetText(product.accessUrl || '', 2000),
+      product.active
+    ]);
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  } finally {
+    lock.releaseLock();
+  }
+  return jsonResponse({ success: true });
 }
 
 function sendEmail_(request) {

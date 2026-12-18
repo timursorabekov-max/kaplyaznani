@@ -3,6 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 const { createHmac, randomInt, randomUUID, timingSafeEqual } = require('crypto');
 
 const app = express();
@@ -25,7 +26,7 @@ const HALYK_WIDGET_URL = process.env.HALYK_EPAY_WIDGET_URL || (
     : 'https://test-epay.epayment.kz/payform/payment-api.js'
 );
 
-const products = [
+const defaultProducts = [
   {
     id: 'book-simpler-life',
     title: 'Когда жизнь проще простого',
@@ -98,7 +99,10 @@ const products = [
   }
 ];
 
+let products = defaultProducts.map((product) => ({ ...product, active: true }));
 const orders = new Map();
+let catalogSyncedAt = 0;
+let catalogSyncPromise;
 
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
@@ -121,6 +125,73 @@ app.get('/program/vklyuchenie', (req, res) => {
 app.get('/test/vklyuchenie', (req, res) => {
   res.set('Cache-Control', 'no-store');
   return res.sendFile(path.join(__dirname, 'public', 'test-vklyuchenie.html'));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = PUBLIC_BASE_URL.replace(/\/$/, '');
+  const paths = ['/'];
+  const locations = paths.map((route) => `  <url><loc>${baseUrl}${route}</loc></url>`).join('\n');
+  res.type('application/xml').send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations}\n</urlset>`
+  );
+});
+
+app.get('/llms.txt', async (req, res) => {
+  try {
+    await syncProductCatalog();
+  } catch (error) {
+    console.error('LLM catalog could not be refreshed:', error);
+  }
+  const baseUrl = PUBLIC_BASE_URL.replace(/\/$/, '');
+  const catalog = products
+    .filter((product) => product.active !== false)
+    .map((product) => `- ${product.title} — ${formatPrice(product.price)}. ${product.description}`)
+    .join('\n');
+  res.type('text/plain; charset=utf-8').send(
+    `# Капля Знаний\n\n> Онлайн-магазин практических книг, материалов и консультаций о социальной адаптации, семейных отношениях и общении. Работает в Казахстане; юридический адрес указан в публичной оферте на сайте.\n\n## Сайт\n- Главная: ${baseUrl}/\n- Каталог: ${baseUrl}/#catalog\n- Контакт: timursorabekov@gmail.com\n\n## Каталог\n${catalog}\n`
+  );
+});
+
+app.get('/', async (req, res, next) => {
+  try {
+    try {
+      await syncProductCatalog();
+    } catch (error) {
+      console.error('SEO product catalog could not be refreshed:', error);
+    }
+
+    const baseUrl = PUBLIC_BASE_URL.replace(/\/$/, '');
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'ItemList',
+      '@id': `${baseUrl}/#catalog`,
+      name: 'Каталог Капля Знаний',
+      itemListElement: products
+        .filter((product) => product.active !== false)
+        .map((product, index) => ({
+          '@type': 'ListItem',
+          position: index + 1,
+          item: {
+            '@type': 'Product',
+            productID: product.id,
+            name: product.title,
+            description: product.description,
+            offers: {
+              '@type': 'Offer',
+              url: `${baseUrl}/#product-${encodeURIComponent(product.id)}`,
+              priceCurrency: 'KZT',
+              price: String(product.price),
+              availability: 'https://schema.org/InStock'
+            }
+          }
+        }))
+    };
+    const productSchema = `<script type="application/ld+json">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>`;
+    const html = await fs.promises.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    res.type('html').send(html.replace('<!-- DYNAMIC_PRODUCT_SCHEMA -->', productSchema));
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -152,6 +223,82 @@ app.get('/api/admin/analytics', requireCrmAuth, async (req, res) => {
     return res.status(502).json({
       error: `Не удалось загрузить статистику из Apps Script: ${message || 'неизвестная ошибка'}. Проверьте Script Properties и опубликованную версию веб-приложения.`
     });
+  }
+});
+
+app.get('/api/admin/products', requireCrmAuth, async (req, res) => {
+  try {
+    await syncProductCatalog();
+    return res.json({ products });
+  } catch (error) {
+    console.error('CRM product catalog request failed:', error);
+    return res.status(502).json({ error: `Не удалось загрузить каталог из Google Таблицы: ${error.message}` });
+  }
+});
+
+app.post('/api/admin/products', requireCrmAuth, async (req, res) => {
+  try {
+    const product = normalizeProduct(req.body);
+    await syncProductCatalog();
+    if (products.some((entry) => entry.id === product.id)) {
+      return res.status(409).json({ error: 'Товар с таким идентификатором уже существует.' });
+    }
+    await saveProductCatalog([...products, product]);
+    return res.status(201).json({ product });
+  } catch (error) {
+    console.error('CRM product creation failed:', error);
+    return res.status(error.statusCode || 502).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/products/:id', requireCrmAuth, async (req, res) => {
+  try {
+    await syncProductCatalog();
+    const index = products.findIndex((product) => product.id === req.params.id);
+    if (index < 0) return res.status(404).json({ error: 'Товар не найден.' });
+    const product = normalizeProduct({ ...req.body, id: req.params.id });
+    const nextProducts = [...products];
+    nextProducts[index] = product;
+    await saveProductCatalog(nextProducts);
+    return res.json({ product });
+  } catch (error) {
+    console.error('CRM product update failed:', error);
+    return res.status(error.statusCode || 502).json({ error: error.message });
+  }
+});
+
+app.delete('/api/admin/products/:id', requireCrmAuth, async (req, res) => {
+  try {
+    await syncProductCatalog();
+    const index = products.findIndex((product) => product.id === req.params.id);
+    if (index < 0) return res.status(404).json({ error: 'Товар не найден.' });
+    const nextProducts = [...products];
+    nextProducts[index] = { ...nextProducts[index], active: false };
+    await saveProductCatalog(nextProducts);
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('CRM product archive failed:', error);
+    return res.status(error.statusCode || 502).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/email-test', requireCrmAuth, async (req, res) => {
+  const to = typeof req.body?.to === 'string' ? req.body.to.trim() : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return res.status(400).json({ error: 'Укажите корректный email для тестового письма.' });
+  }
+
+  try {
+    await sendGoogleMail({
+      to,
+      subject: 'Проверка отправки почты — Капля Знаний',
+      text: 'Тестовое письмо. Google Apps Script и почтовая отправка настроены.',
+      html: '<p>Тестовое письмо. Google Apps Script и почтовая отправка настроены.</p>'
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('CRM email delivery test failed:', error);
+    return res.status(502).json({ error: `Почта не отправлена: ${error.message}` });
   }
 });
 
@@ -285,8 +432,18 @@ function formatPrice(value) {
   });
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
 function getProductById(id) {
-  return products.find((product) => product.id === id);
+  return products.find((product) => product.id === id && product.active !== false);
 }
 
 function getHalykCredentials() {
@@ -392,15 +549,21 @@ async function postToGoogleSheet(payload) {
   const mailerUrl = process.env.GOOGLE_MAILER_URL?.trim();
   const mailerSecret = process.env.GOOGLE_MAILER_SECRET?.trim();
   if (!mailerUrl || !mailerSecret) {
-    throw new Error('Google Sheets integration is not configured.');
+    throw new Error('Google Apps Script mailer is not configured: set GOOGLE_MAILER_URL and GOOGLE_MAILER_SECRET.');
   }
 
-  const response = await fetch(mailerUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ secret: mailerSecret, ...payload }),
-    signal: AbortSignal.timeout(15000)
-  });
+  let response;
+  try {
+    response = await fetch(mailerUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: mailerSecret, ...payload }),
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch (error) {
+    const cause = error.cause?.code || error.name || 'connection error';
+    throw new Error(`Could not connect to Google Apps Script (${cause}). Check the deployment URL and network access.`);
+  }
   const body = await response.text();
   let result;
   try {
@@ -412,6 +575,89 @@ async function postToGoogleSheet(payload) {
     throw new Error(result?.error || `Google Apps Script request failed (HTTP ${response.status}).`);
   }
   return result;
+}
+
+function normalizeProduct(value) {
+  const product = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const id = typeof product.id === 'string' ? product.id.trim().toLowerCase() : '';
+  const title = typeof product.title === 'string' ? product.title.trim() : '';
+  const category = product.category;
+  const price = product.price;
+  const description = typeof product.description === 'string' ? product.description.trim() : '';
+  const slug = typeof product.slug === 'string' ? product.slug.trim().toLowerCase() : '';
+  const accessUrl = typeof product.accessUrl === 'string' ? product.accessUrl.trim() : '';
+
+  if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(id)) {
+    throw Object.assign(new Error('ID товара: латинские буквы, цифры и дефис (до 80 символов).'), { statusCode: 400 });
+  }
+  if (!title || title.length > 160) {
+    throw Object.assign(new Error('Название товара обязательно и должно быть не длиннее 160 символов.'), { statusCode: 400 });
+  }
+  if (!['book', 'service', 'free'].includes(category)) {
+    throw Object.assign(new Error('Выберите категорию товара.'), { statusCode: 400 });
+  }
+  if (!Number.isSafeInteger(price) || price < 0 || price > 100000000) {
+    throw Object.assign(new Error('Цена должна быть целым числом от 0 до 100 000 000 тенге.'), { statusCode: 400 });
+  }
+  if (description.length > 5000 || slug.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    throw Object.assign(new Error('Описание — до 5000 символов; URL-идентификатор — латиница, цифры и дефисы.'), { statusCode: 400 });
+  }
+  if (accessUrl.length > 2000) {
+    throw Object.assign(new Error('Ссылка на материал не должна быть длиннее 2000 символов.'), { statusCode: 400 });
+  }
+  if (accessUrl) {
+    try {
+      if (new URL(accessUrl).protocol !== 'https:') throw new Error();
+    } catch {
+      throw Object.assign(new Error('Ссылка на материал должна быть корректным HTTPS-адресом.'), { statusCode: 400 });
+    }
+  }
+  if (product.active !== undefined && typeof product.active !== 'boolean') {
+    throw Object.assign(new Error('Статус товара задан некорректно.'), { statusCode: 400 });
+  }
+
+  return { id, title, category, price, description, slug, accessUrl, active: product.active !== false };
+}
+
+async function syncProductCatalog(force = false) {
+  if (!process.env.GOOGLE_MAILER_URL?.trim() || !process.env.GOOGLE_MAILER_SECRET?.trim()) return products;
+  if (!force && Date.now() - catalogSyncedAt < 30000) return products;
+  if (catalogSyncPromise) return catalogSyncPromise;
+
+  catalogSyncPromise = (async () => {
+    const result = await postToGoogleSheet({
+      action: 'getProducts',
+      defaultProducts: defaultProducts.map((product) => ({ ...product, active: true }))
+    });
+    if (!Array.isArray(result.products) || result.products.length < 1) {
+      throw new Error('В таблице товаров нет корректного каталога.');
+    }
+    const syncedProducts = result.products.map(normalizeProduct);
+    if (syncedProducts.length > 100 || new Set(syncedProducts.map((product) => product.id)).size !== syncedProducts.length) {
+      throw new Error('В таблице товаров обнаружены повторяющиеся ID или превышен лимит в 100 товаров.');
+    }
+    products.splice(0, products.length, ...syncedProducts);
+    catalogSyncedAt = Date.now();
+    return products;
+  })();
+
+  try {
+    return await catalogSyncPromise;
+  } finally {
+    catalogSyncPromise = null;
+  }
+}
+
+async function saveProductCatalog(nextProducts) {
+  const normalizedProducts = nextProducts.map(normalizeProduct);
+  const ids = new Set(normalizedProducts.map((product) => product.id));
+  if (ids.size !== normalizedProducts.length || normalizedProducts.length < 1 || normalizedProducts.length > 100) {
+    throw Object.assign(new Error('В каталоге должны быть уникальные ID и не более 100 товаров.'), { statusCode: 400 });
+  }
+  await postToGoogleSheet({ action: 'saveProducts', products: normalizedProducts });
+  products.splice(0, products.length, ...normalizedProducts);
+  catalogSyncedAt = Date.now();
+  return products;
 }
 
 async function readHalykResponse(response) {
@@ -641,30 +887,11 @@ function getLabeledAccessLinks(order) {
   });
 }
 
+async function sendGoogleMail(message) {
+  return postToGoogleSheet({ action: 'sendEmail', ...message });
+}
+
 async function sendOrderEmail(order) {
-  const mailerUrl = process.env.GOOGLE_MAILER_URL?.trim();
-  const mailerSecret = process.env.GOOGLE_MAILER_SECRET?.trim();
-
-  if (!mailerUrl || !mailerSecret) {
-    throw new Error('Email не отправлен: настройте GOOGLE_MAILER_URL и GOOGLE_MAILER_SECRET.');
-  }
-
-  async function sendEmail(message) {
-    const response = await fetch(mailerUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret: mailerSecret, ...message }),
-      signal: AbortSignal.timeout(15000)
-    });
-
-    const result = await response.json().catch(() => null);
-    if (!response.ok) {
-      throw new Error(`Google mailer request failed (HTTP ${response.status}): ${result?.error || response.statusText}`);
-    }
-    if (result?.success !== true) {
-      throw new Error(`Google mailer rejected email: ${result?.error || 'invalid response from Apps Script'}`);
-    }
-  }
 
   const missingLinks = order.items
     .filter((item) => item.category === 'book' && !item.accessUrl && item.id !== 'book-inclusion')
@@ -672,11 +899,11 @@ async function sendOrderEmail(order) {
   const labeledAccessLinks = getLabeledAccessLinks(order);
 
   if (!order.customerEmailSentAt) {
-    await sendEmail({
+    await sendGoogleMail({
       to: order.email,
       subject: `Ваши материалы — заказ ${order.id}`,
       text: buildDeliveryText(order),
-      html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${order.id}</p>${order.items.map((item) => `<p>- ${item.title}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${labeledAccessLinks.length ? `<p>Доступ к материалам:</p>${labeledAccessLinks.map(({ title, url }) => `<p><strong>${title}:</strong> <a href="${url}">${url}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${labeledAccessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com'}</p>`
+      html: `<p>Здравствуйте!</p><p>Спасибо за покупку в магазине Timur Shorabekov.</p><p><strong>Заказ:</strong> ${escapeHtml(order.id)}</p>${order.items.map((item) => `<p>- ${escapeHtml(item.title)}${item.quantity > 1 ? ` × ${item.quantity}` : ''} (${formatPrice(item.price * (item.quantity || 1))})</p>`).join('')}<p><strong>Итог:</strong> ${formatPrice(order.total)}</p>${labeledAccessLinks.length ? `<p>Доступ к материалам:</p>${labeledAccessLinks.map(({ title, url }) => `<p><strong>${escapeHtml(title)}:</strong> <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`).join('')}` : order.items.some((item) => item.category === 'book') ? `<p>Ссылка на книгу «${missingLinks.map(escapeHtml).join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : '<p>Для согласования времени личной консультации свяжитесь с нами по контактам на сайте.</p>'}${labeledAccessLinks.length && missingLinks.length ? `<p>Ссылка на книгу «${missingLinks.map(escapeHtml).join('», «')}» пока не настроена. Пожалуйста, свяжитесь с поддержкой.</p>` : ''}<p>Если у вас возникнут вопросы, напишите: ${escapeHtml(process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com')}</p>`
     });
     order.customerEmailSentAt = new Date().toISOString();
   }
@@ -686,7 +913,7 @@ async function sendOrderEmail(order) {
     !order.inclusionOwnerNotifiedAt
   ) {
     try {
-      await sendEmail({
+      await sendGoogleMail({
         to: process.env.STORE_NOTIFICATION_EMAIL || process.env.CONTACT_EMAIL || 'timursorabekov@gmail.com',
         subject: `Оплачена «Включение» — заказ ${order.id}`,
         text: buildInclusionNotificationText(order)
@@ -708,17 +935,23 @@ function buildAccessLinks(items, orderId) {
     .filter(Boolean))];
 }
 
-app.get('/api/catalog', (req, res) => {
-  res.json({
-    products: products.map((product) => ({
-      id: product.id,
-      title: product.title,
-      price: product.price,
-      category: product.category,
-      description: product.description,
-      formattedPrice: formatPrice(product.price)
-    }))
-  });
+app.get('/api/catalog', async (req, res) => {
+  try {
+    await syncProductCatalog();
+    res.json({
+      products: products.filter((product) => product.active !== false).map((product) => ({
+        id: product.id,
+        title: product.title,
+        price: product.price,
+        category: product.category,
+        description: product.description,
+        formattedPrice: formatPrice(product.price)
+      }))
+    });
+  } catch (error) {
+    console.error('Public product catalog could not be loaded:', error);
+    res.status(503).json({ error: 'Каталог временно недоступен. Попробуйте обновить страницу.' });
+  }
 });
 
 app.post('/api/create-order', async (req, res) => {
@@ -738,6 +971,13 @@ app.post('/api/create-order', async (req, res) => {
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
     return res.status(400).json({ error: 'Укажите корректный email.' });
+  }
+
+  try {
+    await syncProductCatalog();
+  } catch (error) {
+    console.error('Checkout could not load the current product catalog:', error);
+    return res.status(503).json({ error: 'Не удалось проверить актуальные цены. Попробуйте ещё раз.' });
   }
 
   const selectedProducts = [];
