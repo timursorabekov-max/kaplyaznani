@@ -127,9 +127,13 @@ app.get('/test/vklyuchenie', (req, res) => {
   return res.sendFile(path.join(__dirname, 'public', 'test-vklyuchenie.html'));
 });
 
+app.get('/vklyuchenie', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'vklyuchenie.html'));
+});
+
 app.get('/sitemap.xml', (req, res) => {
   const baseUrl = PUBLIC_BASE_URL.replace(/\/$/, '');
-  const paths = ['/'];
+  const paths = ['/', '/vklyuchenie'];
   const locations = paths.map((route) => `  <url><loc>${baseUrl}${route}</loc></url>`).join('\n');
   res.type('application/xml').send(
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations}\n</urlset>`

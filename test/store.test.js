@@ -52,7 +52,9 @@ test("homepage includes accessible student review dialog", async () => {
     assert.doesNotMatch(page, /DYNAMIC_PRODUCT_SCHEMA/);
     assert.ok(page.includes('href="https://vm.tiktok.com/ZMAeJRjQw/"'));
     assert.ok(page.includes('href="https://www.instagram.com/timur.shorabekov?igsh=cDlmeWJuMnFydHJj"'));
-    assert.ok(page.includes('href="#product-book-inclusion"'));
+    assert.ok(page.includes('href="/vklyuchenie"'));
+    const navigation = page.match(/<nav aria-label="Главная навигация">([\s\S]*?)<\/nav>/)[1];
+    assert.doesNotMatch(navigation, />Включение</);
     const schemas = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
     assert.equal(schemas.length, 2);
     schemas.forEach((schema) => assert.doesNotThrow(() => JSON.parse(schema[1])));
@@ -69,6 +71,7 @@ test("sitemap and robots expose public pages without listing private routes", as
     const sitemap = await sitemapResponse.text();
     assert.equal(sitemapResponse.status, 200);
     assert.match(sitemap, /<loc>https?:\/\/[^<]+\/<\/loc>/);
+    assert.match(sitemap, /<loc>https?:\/\/[^<]+\/vklyuchenie<\/loc>/);
     assert.doesNotMatch(sitemap, /\/test\/vklyuchenie|\/admin|\/api/);
 
     const robotsResponse = await fetch(`${baseUrl}/robots.txt`);
@@ -373,6 +376,12 @@ test("Inclusion order email contains a signed link to the private 40-day program
     assert.equal(emailText.includes("ссылка на книгу «Включение» пока не настроена"), false);
 
     await withServer(async (baseUrl) => {
+      const landing = await fetch(`${baseUrl}/vklyuchenie`);
+      assert.equal(landing.status, 200);
+      const landingPage = await landing.text();
+      assert.match(landingPage, /40-дневная программа практик/);
+      assert.match(landingPage, /\/#product-book-inclusion/);
+
       const denied = await fetch(`${baseUrl}/program/vklyuchenie`);
       assert.equal(denied.status, 403);
 
