@@ -786,6 +786,30 @@ p {
   box-shadow: 0 0 0 3px rgba(201, 122, 99, 0.1);
 }
 
+.payment-methods {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.payment-methods legend {
+  padding: 0 6px;
+  font-weight: 800;
+}
+
+.payment-methods label {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 10px !important;
+  cursor: pointer;
+}
+
+.payment-methods input {
+  width: auto;
+}
+
 .form-note {
   font-size: 0.88rem;
 }

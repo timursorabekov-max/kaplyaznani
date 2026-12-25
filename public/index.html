@@ -239,6 +239,17 @@
                 <input name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
               </label>
               <p class="form-note">Контактные данные нужны для оформления и связи по заказу.</p>
+              <fieldset class="payment-methods">
+                <legend>Способ оплаты</legend>
+                <label>
+                  <input type="radio" name="paymentMethod" value="halyk" checked />
+                  Банковская карта через Halyk
+                </label>
+                <label>
+                  <input type="radio" name="paymentMethod" value="paypal" />
+                  PayPal
+                </label>
+              </fieldset>
               <p id="checkout-message" class="checkout-message" role="status" aria-live="polite"></p>
               <button type="submit" class="primary-btn full">Перейти к оплате</button>
             </form>

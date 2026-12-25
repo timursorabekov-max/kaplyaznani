@@ -32,3 +32,7 @@ services:
         sync: false
       - key: CRM_ADMIN_PASSWORD
         sync: false
+      - key: PAYPAL_MODE
+        value: live
+      - key: PAYPAL_IPN_VERIFY_URL
+        sync: false

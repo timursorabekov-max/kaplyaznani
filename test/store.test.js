@@ -774,6 +774,86 @@ test("CRM email test sends through the configured Google Apps Script", async () 
   }
 });
 
+test("PayPal payment link matches the product and verified IPN delivers it", async () => {
+  const envKeys = [
+    "PAYPAL_MODE",
+    "PAYPAL_IPN_VERIFY_URL",
+    "GOOGLE_MAILER_URL",
+    "GOOGLE_MAILER_SECRET"
+  ];
+  const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  const originalConsoleError = console.error;
+  const mailerRequests = [];
+  Object.assign(process.env, {
+    PAYPAL_MODE: "sandbox",
+    PAYPAL_IPN_VERIFY_URL: "https://www.sandbox.paypal.com/cgi-bin/webscr",
+    GOOGLE_MAILER_URL: "https://script.google.com/macros/s/test-paypal/exec",
+    GOOGLE_MAILER_SECRET: "test-paypal-secret"
+  });
+  console.error = () => {};
+  global.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.startsWith("http://127.0.0.1:")) return originalFetch(input, options);
+    if (url === "https://www.sandbox.paypal.com/cgi-bin/webscr") {
+      return new Response("VERIFIED", { status: 200 });
+    }
+    if (options.body) mailerRequests.push(JSON.parse(options.body));
+    return Response.json({ success: true });
+  };
+
+  try {
+    await withServer(async (baseUrl) => {
+      const createResponse = await fetch(`${baseUrl}/api/create-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "PayPal Buyer",
+          email: "paypal@example.com",
+          phone: "+77000000000",
+          items: [{ id: "book-happy-woman" }]
+        })
+      });
+      const { order } = await createResponse.json();
+      const paypalResponse = await fetch(`${baseUrl}/api/payment/paypal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id })
+      });
+      assert.equal(paypalResponse.status, 200);
+      const paypal = await paypalResponse.json();
+      assert.equal(paypal.paymentUrl.startsWith(appModule.PAYPAL_PAYMENT_LINKS["book-happy-woman"]), true);
+      assert.ok(paypal.paymentUrl.includes(`invoice=${encodeURIComponent(order.id)}`));
+
+      const ipnResponse = await fetch(`${baseUrl}/api/payment/paypal/ipn`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          custom: order.id,
+          payment_status: "Completed",
+          mc_gross: "4700",
+          mc_currency: "KZT"
+        })
+      });
+      assert.equal(ipnResponse.status, 200);
+      assert.equal((await ipnResponse.text()), "OK");
+      assert.equal(appModule.orders.get(order.id).status, "paid");
+      assert.equal(appModule.orders.get(order.id).delivered, true);
+      const deliveryEmail = mailerRequests.find((message) => message.to === "paypal@example.com");
+      assert.ok(deliveryEmail);
+      assert.match(deliveryEmail.text, /70 способов стать счастливой женщиной/);
+      assert.match(deliveryEmail.text, /drive\.google\.com\/file\/d\/1dvWPiQjtSVu6BZEzPWtKieOIsbQiuLkS\/view/);
+    });
+  } finally {
+    global.fetch = originalFetch;
+    console.error = originalConsoleError;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("confirmed Halyk payments deliver all purchased materials and record buyers once", async () => {
   const envKeys = [
     "HALYK_EPAY_CLIENT_ID",

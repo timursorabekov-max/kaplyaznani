@@ -341,6 +341,7 @@ checkoutForm.addEventListener('submit', async (event) => {
     visitorId: getVisitorId(),
     items: items.map((item) => ({ id: item.id, quantity: item.quantity }))
   };
+  const paymentMethod = formData.get('paymentMethod') || 'halyk';
 
   submitButton.disabled = true;
   submitButton.textContent = 'Подготовка заказа…';
@@ -365,7 +366,10 @@ checkoutForm.addEventListener('submit', async (event) => {
       return;
     }
 
-    const paymentResponse = await fetch('/api/payment/halyk-epay', {
+    const paymentEndpoint = paymentMethod === 'paypal'
+      ? '/api/payment/paypal'
+      : '/api/payment/halyk-epay';
+    const paymentResponse = await fetch(paymentEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ orderId: data.order.id })
@@ -373,6 +377,12 @@ checkoutForm.addEventListener('submit', async (event) => {
     const payment = await paymentResponse.json();
     if (!paymentResponse.ok) {
       throw new Error(payment.error || 'Не удалось подготовить оплату.');
+    }
+
+    if (paymentMethod === 'paypal') {
+      if (!payment.paymentUrl) throw new Error('Не удалось подготовить оплату PayPal.');
+      window.location.assign(payment.paymentUrl);
+      return;
     }
 
     await openHalykPayment(payment);

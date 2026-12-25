@@ -26,6 +26,16 @@ const HALYK_WIDGET_URL = process.env.HALYK_EPAY_WIDGET_URL || (
     : 'https://test-epay.epayment.kz/payform/payment-api.js'
 );
 
+const PAYPAL_PAYMENT_LINKS = {
+  'book-inclusion': 'https://www.paypal.com/ncp/payment/X8K7PVWPPGP8J',
+  'book-happy-woman': 'https://www.paypal.com/ncp/payment/L6M8DBBMDUXC2',
+  consultation: 'https://www.paypal.com/ncp/payment/8TZJ8FWMVFYHL',
+  'book-your-enemy': 'https://www.paypal.com/ncp/payment/YHGW7FW9MYN8S',
+  'book-simpler-life': 'https://www.paypal.com/ncp/payment/JPJ2RCF5W46ME',
+  'book-panic-anger': 'https://www.paypal.com/ncp/payment/HGCXXY5ULQ4W4',
+  'book-child-fears': 'https://www.paypal.com/ncp/payment/U9TN6S3MD87TW'
+};
+
 const defaultProducts = [
   {
     id: 'book-simpler-life',
@@ -1055,6 +1065,97 @@ app.post('/api/create-order', async (req, res) => {
   });
 });
 
+app.post('/api/payment/paypal', async (req, res) => {
+  const { orderId } = req.body || {};
+  const order = orders.get(orderId);
+  if (!order) {
+    return res.status(404).json({ error: 'Заказ не найден.' });
+  }
+  if (order.total === 0) {
+    return res.status(400).json({ error: 'Заказ бесплатный — оплата не требуется.' });
+  }
+  if (order.items.length !== 1) {
+    return res.status(400).json({ error: 'Для PayPal оформите только один товар в одном заказе.' });
+  }
+
+  const paymentUrl = PAYPAL_PAYMENT_LINKS[order.items[0].id];
+  if (!paymentUrl) {
+    return res.status(400).json({ error: 'Для этого товара оплата PayPal не настроена.' });
+  }
+
+  order.paymentMethod = 'paypal';
+  const successUrl = new URL('/payment/paypal-success', PUBLIC_BASE_URL);
+  successUrl.searchParams.set('orderId', order.id);
+  const url = new URL(paymentUrl);
+  url.searchParams.set('custom', order.id);
+  url.searchParams.set('invoice', order.id);
+  url.searchParams.set('return', successUrl.toString());
+
+  return res.json({
+    ok: true,
+    paymentUrl: url.toString(),
+    orderId: order.id,
+    amount: order.total,
+    currency: 'KZT'
+  });
+});
+
+app.post('/api/payment/paypal/ipn', express.urlencoded({ extended: true }), async (req, res) => {
+  const fields = req.body || {};
+  const orderId = String(fields.custom || fields.invoice || '').trim();
+  const order = orders.get(orderId);
+  if (!order) {
+    return res.status(404).send('INVALID');
+  }
+
+  const verifyPayload = new URLSearchParams({ cmd: '_notify-validate' });
+  for (const [key, value] of Object.entries(fields)) {
+    verifyPayload.append(key, String(value));
+  }
+
+  const verifyUrl = process.env.PAYPAL_IPN_VERIFY_URL
+    || ((process.env.PAYPAL_MODE || 'live').toLowerCase() === 'sandbox'
+      ? 'https://www.sandbox.paypal.com/cgi-bin/webscr'
+      : 'https://ipnpb.paypal.com/cgi-bin/webscr');
+
+  try {
+    const verification = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: verifyPayload,
+      signal: AbortSignal.timeout(15000)
+    });
+    const verificationText = (await verification.text()).trim();
+    if (!verification.ok || verificationText !== 'VERIFIED') {
+      return res.status(400).send('INVALID');
+    }
+
+    if (String(fields.payment_status || '').toLowerCase() !== 'completed') {
+      return res.status(200).send('OK');
+    }
+    if (String(fields.mc_currency || '').toUpperCase() !== 'KZT') {
+      return res.status(400).send('INVALID');
+    }
+    if (Number(fields.mc_gross) !== order.total) {
+      return res.status(400).send('INVALID');
+    }
+
+    order.status = 'paid';
+    order.paidAt = order.paidAt || new Date().toISOString();
+    await recordPaidOrderAnalytics(order);
+    await deliverPaidOrder(order);
+    return res.status(200).send('OK');
+  } catch (error) {
+    console.error('PayPal IPN processing failed:', error);
+    return res.status(502).send('INVALID');
+  }
+});
+
+app.get('/payment/paypal-success', (req, res) => {
+  const order = orders.get(String(req.query.orderId || ''));
+  res.type('html').send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Проверка оплаты PayPal</title><body style="font:16px Arial,sans-serif;max-width:640px;margin:12vh auto;padding:24px;color:#172033"><h1>Проверяем оплату PayPal</h1><p>${order ? 'PayPal подтверждает платёж. Если перевод прошёл успешно, письмо со ссылкой на материал придёт на указанную почту.' : 'Заказ не найден. Проверьте почту или обратитесь в поддержку.'}</p><p><a href="/">Вернуться в магазин</a></p></body></html>`);
+});
+
 app.post('/api/payment/halyk-epay', async (req, res) => {
   const { orderId } = req.body || {};
   const order = orders.get(orderId);
@@ -1216,5 +1317,6 @@ module.exports = {
   buildAccessLinks,
   sendOrderEmail,
   buildDeliveryText,
-  buildInclusionNotificationText
+  buildInclusionNotificationText,
+  PAYPAL_PAYMENT_LINKS
 };
